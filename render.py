@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import callback
+import missed_callback
 from logic import PALETTE, PREV_WINDOWS, Model, mean, mmss, month_label, prev_month, spike_pct
 
 TEMPLATE = Path(__file__).with_name("templates") / "page.html"
@@ -199,13 +200,15 @@ def render(store):
         "HIGHLIGHTS": "\n".join(filter(None, (highlights_bar(m, ym) for ym in m.months))),
         "TABS": tab_button("tab-current", "&#9679; Current")
                 + "".join(tab_button("tab-" + ym, month_label(ym)) for ym in months)
-                + tab_button("tab-mom", "MoM Comparison") + tab_button("tab-callback", "Callback Calls"),
+                + tab_button("tab-mom", "MoM Comparison") + tab_button("tab-callback", "Callback Calls")
+                + tab_button("tab-missedcb", "Missed-Call Callbacks"),
         "DATE_OPTIONS": "\n    ".join(date_option(m, d) for d in m.current_dates()),
         "TODAY": m.today,
         "PAYLOAD": compact(payload), "ALL_T": compact(all_t), "ISD_DAILY": compact(m.isd_daily()),
         "WN_PAYLOAD": compact(wn_payload), "WN_ALL_T": compact(wn_all_t), "WN_MW": compact(wn_mw),
         "MONTH_SECTIONS": "".join(month_section(m, ym) for ym in months),
         "CALLBACK_SECTION": callback.section(store)[0],
+        "MISSED_CB_SECTION": missed_callback.section(store),
         "MISS_TABLE": pct_table(m, "Missed %", svc_miss, wn_miss),
         "CSAT_TABLE": pct_table(m, "CSAT %", svc_csat, wn_csat),
         "CLASS_OPTIONS": "\n      ".join(f'<option value="{esc(c)}">{esc(c)}</option>' for c in cats),

@@ -21,7 +21,7 @@ NOW = dt.datetime(2026, 11, 25, 9, 15, tzinfo=p.IST)
 def fake_query(sql, params=None):
     """Answers each pipeline query with the rows Snowflake would return for the snapshot."""
     import re
-    if "/* callback" in sql:
+    if "/* callback" in sql or "/* missed callbacks" in sql:
         return []
     lo, hi = re.findall(r"CALL_TIME::DATE [<>]= DATE '([\d-]+)'", sql)[-2:]
     days = [d for d in SNAP["facts"] if lo <= d <= hi]
@@ -100,6 +100,33 @@ class Tests(unittest.TestCase):
         self.assertIn('data-target="tab-callback">Callback Calls', page)
         self.assertIn("(+150%)", page)                                      # Nov 25/day vs Oct 10/day
         self.assertIn("No callback data yet", render(SNAP))
+
+    def test_missed_callback_tab(self):
+        import missed_callback as mc
+        rows = [  # D, QG, CAMP, REACHED, SELF, SELF_FIRST, GAP, N, MISSES, MINS
+            ("2026-11-20", "svc", "wiom_talktime_threshold_outbound", 1, 0, 0, "a", 6, 7, 60),
+            ("2026-11-20", "svc", "Service-L2", 0, 1, 1, "c", 2, 2, 300),
+            ("2026-11-20", "svc", None, 0, 1, 1, None, 1, 1, None),
+            ("2026-11-20", "wn", None, 0, 0, 0, None, 3, 4, None),
+            ("2026-11-24", "wn", None, 0, 0, 0, None, 5, 5, None)]          # still open on 25 Nov
+        keys = ("D", "QG", "CAMP", "REACHED", "SELF", "SELF_FIRST", "GAP", "N", "MISSES", "MINS")
+        data = mc.from_rows([dict(zip(keys, r)) for r in rows])
+        m = mc.MissedCallbacks({"missed_cb": data, "today": "2026-11-25"})
+        days = m.days_of("2026-11")
+        self.assertEqual(days, ["2026-11-20"])
+        self.assertEqual(m.metric("missed", days), 12)
+        self.assertEqual(m.metric("called_back", days), 100 * 8 / 12)
+        self.assertEqual(m.metric("reached", days), 50.0)
+        self.assertEqual(m.metric("within_1h", days), 50.0)
+        self.assertEqual(m.metric("none", days, "wn"), 100.0)
+        self.assertEqual(m.metric("avg_gap", days), 45.0)
+        self.assertEqual(m.camps(days), {"wiom_talktime_threshold_outbound": 6, "Service-L2": 2})
+        page = render({**SNAP, "missed_cb": data})
+        self.assertIn('data-target="tab-missedcb">Missed-Call Callbacks', page)
+        self.assertIn("No missed-call callback data yet", render(SNAP))
+        dec = {**data, "2026-12-01": data["2026-11-24"]}
+        page = render({**SNAP, "today": "2026-12-01", "missed_cb": dec})
+        self.assertIn('<option value="2026-11" selected>', page)          # December has no complete day yet
 
     def test_fetch_retries_dropped_connections_only(self):
         import io

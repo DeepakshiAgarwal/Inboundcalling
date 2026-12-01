@@ -5,10 +5,12 @@ CSAT, plans, device counts and the CSP/ISP split have their own files in sql/.
 """
 import datetime as dt
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
 import callback
+import missed_callback
 import metabase
 from logic import FLAT_CLASSES, HOURLY_DAYS, HOURS, SALES_QUEUE_CLASSES, WN_HOURS, add_days
 
@@ -186,6 +188,12 @@ def refresh(store, now=None, full=False, query=None):
                                query(callback.sql_hours(TABLE, clo, today)),
                                query(callback.sql_cats(TABLE, clo, today)), roll_up)
     s["callback"] = {d: v for d, v in old.items() if d < clo} | fresh
+
+    # Missed-Call Callbacks tab (a day keeps changing for 24 hours, covered by the 3 reloaded days)
+    old = s.get("missed_cb") or {}
+    mlo = max(missed_callback.START, first) if full or not old else lo
+    fresh = missed_callback.from_rows(query(missed_callback.sql(sys.modules[__name__], mlo, today)))
+    s["missed_cb"] = {d: v for d, v in old.items() if d < mlo} | fresh
 
     # optional sources: kept as they are until a query file is supplied
     rows = optional("isd_hourly", max(lo, hlo), today)

@@ -10,6 +10,7 @@ from collections import Counter
 from pathlib import Path
 
 import callback
+import centres
 import missed_callback
 import metabase
 from logic import FLAT_CLASSES, HOURLY_DAYS, HOURS, SALES_QUEUE_CLASSES, WN_HOURS, add_days
@@ -78,6 +79,12 @@ def sql_metrics(lo, hi):
        COUNT(DISTINCT NULLIF(TRIM(USER_NAME), '')) AS AGENTS,
        AVG(IFF({TALK} > 0, {HANDLE}, NULL)) AS AHT
 FROM {TABLE} WHERE {BOTH} AND {WN_OPEN} AND {INBOUND} AND {span(lo, hi)} GROUP BY 1, 2"""
+
+
+def sql_callers(lo, hi):
+    """Calls and distinct calling numbers per month, both queues (same calls as the Call Volume rows)."""
+    return f"""SELECT TO_VARCHAR(CALL_TIME, 'YYYY-MM') AS M, COUNT(*) AS CALLS, COUNT(DISTINCT RIGHT(PHONE, 10)) AS CALLERS
+FROM {TABLE} WHERE {BOTH} AND {WN_OPEN} AND {INBOUND} AND {span(lo, hi)} GROUP BY 1 /* monthly callers */"""
 
 
 def sql_repeat(lo, hi):
@@ -194,6 +201,19 @@ def refresh(store, now=None, full=False, query=None):
     mlo = max(missed_callback.START, first) if full or not old else lo
     fresh = missed_callback.from_rows(query(missed_callback.sql(sys.modules[__name__], mlo, today)))
     s["missed_cb"] = {d: v for d, v in old.items() if d < mlo} | fresh
+
+    # Centre tabs (Stefto, Vertex, CY)
+    me = sys.modules[__name__]
+    old = s.get("centres") or {}
+    clo = first if full or not old else lo
+    fresh = centres.from_rows(query(centres.sql_facts(me, clo, today)), query(centres.sql_metrics(me, clo, today)),
+                              query(centres.sql_csat(clo, today)), facts_from)
+    s["centres"] = centres.merge(old, fresh, lambda d: d < clo)
+
+    # unique callers per month, for the contact rate
+    known = any("callers" in v for v in s["months"].values())
+    for r in query(sql_callers((lo if known and not full else first)[:7] + "-01", today)):
+        s["months"][r["M"]] = {**s["months"].get(r["M"], {}), "callers": int(r["CALLERS"]), "calls": int(r["CALLS"])}
 
     # optional sources: kept as they are until a query file is supplied
     rows = optional("isd_hourly", max(lo, hlo), today)

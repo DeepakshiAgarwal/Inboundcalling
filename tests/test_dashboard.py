@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 import callback  # noqa: E402
+import centres  # noqa: E402
 import pipeline as p  # noqa: E402
 p.optional = lambda *a: None          # sql/ files are only run live
 from logic import Model, spike_pct  # noqa: E402
@@ -21,7 +22,7 @@ NOW = dt.datetime(2026, 11, 25, 9, 15, tzinfo=p.IST)
 def fake_query(sql, params=None):
     """Answers each pipeline query with the rows Snowflake would return for the snapshot."""
     import re
-    if "/* callback" in sql or "/* missed callbacks" in sql:
+    if "/* callback" in sql or "/* missed callbacks" in sql or "/* centre" in sql or "/* monthly callers" in sql:
         return []
     lo, hi = re.findall(r"CALL_TIME::DATE [<>]= DATE '([\d-]+)'", sql)[-2:]
     days = [d for d in SNAP["facts"] if lo <= d <= hi]
@@ -127,6 +128,29 @@ class Tests(unittest.TestCase):
         dec = {**data, "2026-12-01": data["2026-11-24"]}
         page = render({**SNAP, "today": "2026-12-01", "missed_cb": dec})
         self.assertIn('<option value="2026-11" selected>', page)          # December has no complete day yet
+
+    def test_centre_tabs_and_mom_table(self):
+        facts = [{"D": "2026-11-24", "C": "cy", "QG": "svc", "CLS": "Refund", "CODE": "Service Issue", "N": 30},
+                 {"D": "2026-11-24", "C": "vertex", "QG": "svc", "CLS": "Refund", "CODE": "Service Issue", "N": 10},
+                 {"D": "2026-11-24", "C": "stefto", "QG": "wn", "CLS": "Wiom Net", "CODE": "OTP not received", "N": 4}]
+        metrics = [{"D": "2026-11-24", "C": c, "QG": q, "VOL": v, "MISSED": 0, "TRANSFERRED": 1, "LOW": v // 2,
+                    "AGENTS": 3, "AHT": 250.7, "REP": 2} for c, q, v in (("cy", "svc", 30), ("vertex", "svc", 10), ("stefto", "wn", 4))]
+        csat = [{"D": "2026-11-24", "C": "cy", "QG": "svc", "POSITIVE": 8, "TOTAL": 10}]
+        data = centres.from_rows(facts, metrics, csat, p.facts_from)
+        self.assertEqual(data["cy"]["svc"]["2026-11-24"]["csat"], 80.0)
+        store = {**SNAP, "centres": data, "months": {**SNAP["months"], "2026-11": {**SNAP["months"]["2026-11"], "callers": 22000}}}
+        self.assertEqual(centres.answered_share(store, "cy", "2026-11"), 75.0)
+        page = render(store)
+        for c, label in centres.CENTRES:
+            self.assertIn(f'data-target="tab-{c}">{label}', page)
+        self.assertIn("Calls answered by CY agents", page)
+        self.assertNotIn('data-scope', page.split('id="tab-stefto"')[1].split('</section>')[0])   # no drill on centres
+        self.assertIn('class="centre-month" data-centre="cy" data-month="2026-11"', page)           # picker can find it
+        self.assertIn("All metrics — month on month (March to now)", page)
+        self.assertIn("Unique callers % of active customers", page)
+        kept = centres.merge({"cy": {"facts": {"2026-11-01": {}}, "svc": {}, "wn": {}}}, data, lambda d: d < "2026-11-20")
+        self.assertIn("2026-11-01", kept["cy"]["facts"])
+        self.assertIn("2026-11-24", kept["cy"]["facts"])
 
     def test_fetch_retries_dropped_connections_only(self):
         import io

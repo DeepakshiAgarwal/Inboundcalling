@@ -2,9 +2,12 @@
 import datetime as dt
 import html
 import json
+import sys
 from pathlib import Path
 
 import callback
+import centres
+import compare
 import missed_callback
 from logic import PALETTE, PREV_WINDOWS, Model, mean, mmss, month_label, prev_month, spike_pct
 
@@ -192,6 +195,11 @@ def render(store):
     cats, codes = m.mom_cat_series(), m.mom_code_series()
     cat_table, code_table = mom_tables(m, cats, codes)
     totals, code_counts, miss, aht, paying, active = m.per_tab()
+    extra = centres.header_stats(store)
+    totals.update(extra["totals"]), aht.update(extra["aht"]), code_counts.update(extra["codes"])
+    for d in (paying, active):
+        if "tab-mom" in d:
+            d.update({"tab-" + c: d["tab-mom"] for c, _ in centres.CENTRES})
     svc_miss, wn_miss = m.miss_mom("svc"), m.miss_mom("wn")
     svc_csat, wn_csat = m.csat_mom("svc"), m.csat_mom("wn")
     tokens = {
@@ -200,7 +208,8 @@ def render(store):
         "HIGHLIGHTS": "\n".join(filter(None, (highlights_bar(m, ym) for ym in m.months))),
         "TABS": tab_button("tab-current", "&#9679; Current")
                 + "".join(tab_button("tab-" + ym, month_label(ym)) for ym in months)
-                + tab_button("tab-mom", "MoM Comparison") + tab_button("tab-callback", "Callback Calls")
+                + tab_button("tab-mom", "MoM Comparison")
+                + "".join(tab_button("tab-" + c, label) for c, label in centres.CENTRES) + tab_button("tab-callback", "Callback Calls")
                 + tab_button("tab-missedcb", "Missed-Call Callbacks"),
         "DATE_OPTIONS": "\n    ".join(date_option(m, d) for d in m.current_dates()),
         "TODAY": m.today,
@@ -209,6 +218,8 @@ def render(store):
         "MONTH_SECTIONS": "".join(month_section(m, ym) for ym in months),
         "CALLBACK_SECTION": callback.section(store)[0],
         "MISSED_CB_SECTION": missed_callback.section(store),
+        "CENTRE_SECTIONS": centres.sections(store, sys.modules[__name__]),
+        "MOM_ALL": compare.overall(m, store),
         "MISS_TABLE": pct_table(m, "Missed %", svc_miss, wn_miss),
         "CSAT_TABLE": pct_table(m, "CSAT %", svc_csat, wn_csat),
         "CLASS_OPTIONS": "\n      ".join(f'<option value="{esc(c)}">{esc(c)}</option>' for c in cats),

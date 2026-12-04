@@ -64,6 +64,13 @@ nav.tabs { padding: 0 32px; border-bottom: 1px solid var(--grey); background: #f
 .tab-btn:hover { color: var(--pink); }
 .tab-btn.active { color: var(--pink); border-bottom-color: var(--pink); }
 .tab-spacer { flex: 1; }
+/* Overall / Centre-wise switch */
+.view-switch { display: flex; gap: 2px; background: var(--grey-soft); border-radius: 18px; padding: 3px;
+  margin-right: 14px; flex-shrink: 0; }
+.view-btn { border: none; background: none; padding: 6px 14px; border-radius: 15px; font-size: 12px;
+  font-weight: 700; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.view-btn.active { background: var(--pink); color: #fff; }
+.tab-btn.group-hidden { display: none; }
 /* search box in tab bar */
 .search-box { position: relative; margin-left: auto; }
 .search-box input { border: 1px solid var(--grey); border-radius: 16px; padding: 6px 14px 6px 32px;
@@ -283,6 +290,10 @@ footer { color: var(--muted); font-size: 11px; text-align: center; padding: 24px
 @@HIGHLIGHTS@@
 
 <nav class="tabs">
+  <div class="view-switch" role="tablist" aria-label="View">
+    <button class="view-btn" data-view="overall" onclick="setView('overall')">Overall Performance</button>
+    <button class="view-btn" data-view="centre" onclick="setView('centre')">Centre-wise</button>
+  </div>
   @@TABS@@
   <div class="search-box">
     <svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
@@ -1024,7 +1035,21 @@ function fmtNum(n) { return (n || 0).toLocaleString('en-IN'); }
 
 const buttons = document.querySelectorAll('.tab-btn');
 const panels  = document.querySelectorAll('.tab-panel');
+function syncView(id) {
+  var btn = document.querySelector('.tab-btn[data-target="' + id + '"]');
+  var view = (btn && btn.dataset.group) || 'overall';
+  document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+  buttons.forEach(b => b.classList.toggle('group-hidden', b.dataset.group !== view));
+  try { localStorage.setItem('wiom.dash.tab.' + view, id); } catch(e) {}
+}
+function setView(view) {
+  var last = null;
+  try { last = localStorage.getItem('wiom.dash.tab.' + view); } catch(e) {}
+  var first = document.querySelector('.tab-btn[data-group="' + view + '"]');
+  activate(last && document.getElementById(last) ? last : first.dataset.target);
+}
 function activate(id) {
+  syncView(id);
   buttons.forEach(b => b.classList.toggle('active', b.dataset.target === id));
   panels.forEach (p => p.classList.toggle('active', p.id === id));
   try { localStorage.setItem('wiom.dash.tab', id); } catch(e) {}
@@ -1053,12 +1078,6 @@ function activate(id) {
   statActive.textContent = PER_TAB_ACTIVE[id] !== undefined ? fmtNum(PER_TAB_ACTIVE[id]) : '-';
 
   if (id === 'tab-callback' && window.renderCallback) renderCallback();
-  if (['tab-stefto', 'tab-vertex', 'tab-cy'].indexOf(id) >= 0) {
-    var cname = document.querySelector('.tab-btn[data-target="' + id + '"]').textContent;
-    statTotalLabel.textContent = 'Calls Answered by ' + cname + ' (MTD)';
-    if (statMissLabel) statMissLabel.textContent = 'Missed Call % (not split by centre)';
-    if (window.showCentreMonth) showCentreMonth(id.slice(4));
-  }
   if (id === 'tab-missedcb' && window.renderMissedCb) { statAhtCard.style.display = 'none'; renderMissedCb(); }
 
   // toggle highlight bars per tab

@@ -141,11 +141,15 @@ class Tests(unittest.TestCase):
         store = {**SNAP, "centres": data, "months": {**SNAP["months"], "2026-11": {**SNAP["months"]["2026-11"], "callers": 22000}}}
         self.assertEqual(centres.answered_share(store, "cy", "2026-11"), 75.0)
         page = render(store)
-        for c, label in centres.CENTRES:
-            self.assertIn(f'data-target="tab-{c}">{label}', page)
-        self.assertIn("Calls answered by CY agents", page)
-        self.assertNotIn('data-scope', page.split('id="tab-stefto"')[1].split('</section>')[0])   # no drill on centres
-        self.assertIn('class="centre-month" data-centre="cy" data-month="2026-11"', page)           # picker can find it
+        self.assertIn('onclick="setView(\'centre\')">Centre-wise', page)
+        self.assertIn('data-group="centre" data-target="tab-cw-2026-11">Nov 2026', page)
+        self.assertIn('data-group="overall" data-target="tab-2026-11">Nov 2026', page)
+        nov = page.split('id="tab-cw-2026-11"')[1].split('</section>')[0]
+        self.assertNotIn('data-scope', nov)                                                   # no drill-through
+        for _, label in centres.CENTRES:
+            self.assertIn(f"<th>{label}</th>", nov)
+        self.assertIn("Never reached an agent", nov)
+        self.assertIn("75.0%", nov)                                                           # CY share of answered
         self.assertIn("All metrics — month on month (March to now)", page)
         self.assertIn("Unique callers % of active customers", page)
         kept = centres.merge({"cy": {"facts": {"2026-11-01": {}}, "svc": {}, "wn": {}}}, data, lambda d: d < "2026-11-20")

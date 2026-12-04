@@ -2,6 +2,7 @@
 import datetime as dt
 import html
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -176,7 +177,7 @@ def date_option(m, d):
 
 
 def tab_button(target, label):
-    return f'<button class="tab-btn" data-target="{target}">{label}</button>'
+    return f'<button class="tab-btn" data-group="overall" data-target="{target}">{label}</button>'
 
 
 def colors(keys):
@@ -195,11 +196,9 @@ def render(store):
     cats, codes = m.mom_cat_series(), m.mom_code_series()
     cat_table, code_table = mom_tables(m, cats, codes)
     totals, code_counts, miss, aht, paying, active = m.per_tab()
-    extra = centres.header_stats(store)
-    totals.update(extra["totals"]), aht.update(extra["aht"]), code_counts.update(extra["codes"])
-    for d in (paying, active):
-        if "tab-mom" in d:
-            d.update({"tab-" + c: d["tab-mom"] for c, _ in centres.CENTRES})
+    cw_buttons, cw_sections = centres.panels(store)
+    for d in (totals, code_counts, miss, aht, paying, active):        # centre-wise month tabs: same header numbers
+        d.update({"tab-cw-" + k[4:]: v for k, v in list(d.items()) if re.fullmatch(r"tab-\d{4}-\d{2}", k)})
     svc_miss, wn_miss = m.miss_mom("svc"), m.miss_mom("wn")
     svc_csat, wn_csat = m.csat_mom("svc"), m.csat_mom("wn")
     tokens = {
@@ -209,8 +208,8 @@ def render(store):
         "TABS": tab_button("tab-current", "&#9679; Current")
                 + "".join(tab_button("tab-" + ym, month_label(ym)) for ym in months)
                 + tab_button("tab-mom", "MoM Comparison")
-                + "".join(tab_button("tab-" + c, label) for c, label in centres.CENTRES) + tab_button("tab-callback", "Callback Calls")
-                + tab_button("tab-missedcb", "Missed-Call Callbacks"),
+                + tab_button("tab-callback", "Callback Calls")
+                + tab_button("tab-missedcb", "Missed-Call Callbacks") + cw_buttons,
         "DATE_OPTIONS": "\n    ".join(date_option(m, d) for d in m.current_dates()),
         "TODAY": m.today,
         "PAYLOAD": compact(payload), "ALL_T": compact(all_t), "ISD_DAILY": compact(m.isd_daily()),
@@ -218,7 +217,7 @@ def render(store):
         "MONTH_SECTIONS": "".join(month_section(m, ym) for ym in months),
         "CALLBACK_SECTION": callback.section(store)[0],
         "MISSED_CB_SECTION": missed_callback.section(store),
-        "CENTRE_SECTIONS": centres.sections(store, sys.modules[__name__]),
+        "CENTRE_SECTIONS": cw_sections,
         "MOM_ALL": compare.overall(m, store),
         "MISS_TABLE": pct_table(m, "Missed %", svc_miss, wn_miss),
         "CSAT_TABLE": pct_table(m, "CSAT %", svc_csat, wn_csat),

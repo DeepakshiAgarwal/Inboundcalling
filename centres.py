@@ -1,15 +1,16 @@
-"""Centre tabs (Stefto, Vertex, CY): the overall month view, for the calls each centre's agents handled.
+"""Centre-wise view: for each month, Stefto, Vertex and CY side by side in one table.
 
 The centre comes from the agent's email domain in USER_ID (feedback: AGENT_ID). Calls nobody answered have no
-agent, so they cannot be split by centre and the centre tabs show no Missed % row.
+agent: they cannot belong to a centre and are shown only in the total column.
 
 store["centres"] = {centre: {"facts": {date: {class: {code: n}}}, "svc": {date: {...}}, "wn": {date: {...}}}}"""
 import html
 import re
 
 import compare
-from logic import Model, month_label
+from logic import Model, class_sort_key, month_label
 
+VERSION = 2                     # 2: repeat callers counted across centres
 CENTRES = [("stefto", "Stefto"), ("vertex", "Vertex"), ("cy", "CY")]
 DOMAINS = {"cy": ("cyfuture.in", "cyfurure.in", "ctfuture.in"), "stefto": ("stefto.in", "stefto.com"),
            "vertex": ("vertex.in",)}
@@ -29,13 +30,17 @@ GROUP BY 1, 2, 3, 4, 5 /* centre facts */"""
 
 
 def sql_metrics(p, lo, hi):
-    return f"""SELECT TO_VARCHAR(CALL_TIME::DATE, 'YYYY-MM-DD') AS D, {centre_of('USER_ID')} AS C, {p.Q} AS QG,
+    """Repeat = the call was not the customer's first call that day in that queue, whichever centre took the
+    earlier one; summed over centres and unanswered calls this gives the overall repeat count."""
+    return f"""WITH c AS (
+  SELECT *, ROW_NUMBER() OVER (PARTITION BY CALL_TIME::DATE, {p.Q}, PHONE ORDER BY CALL_TIME) AS NTH
+  FROM {p.TABLE} WHERE {p.BOTH} AND {p.INBOUND} AND {p.span(lo, hi)})
+SELECT TO_VARCHAR(CALL_TIME::DATE, 'YYYY-MM-DD') AS D, {centre_of('USER_ID')} AS C, {p.Q} AS QG,
        COUNT(*) AS VOL, COUNT_IF({p.MISSED}) AS MISSED,
        COUNT_IF(DISPOSITION_CODE = 'user.transferred.to.aq') AS TRANSFERRED,
        COUNT_IF(QUEUE_NAME = 'low_pain_queue') AS LOW, COUNT(DISTINCT USER_ID) AS AGENTS,
-       AVG(IFF({p.TALK} > 0, {p.HANDLE}, NULL)) AS AHT, COUNT(*) - COUNT(DISTINCT PHONE) AS REP
-FROM {p.TABLE} WHERE {p.BOTH} AND {p.WN_OPEN} AND {p.INBOUND} AND {p.span(lo, hi)}
-  AND NULLIF(TRIM(USER_ID), '') IS NOT NULL GROUP BY 1, 2, 3 /* centre metrics */"""
+       AVG(IFF({p.TALK} > 0, {p.HANDLE}, NULL)) AS AHT, COUNT_IF(NTH > 1) AS REP
+FROM c WHERE {p.WN_OPEN} AND NULLIF(TRIM(USER_ID), '') IS NOT NULL GROUP BY 1, 2, 3 /* centre metrics */"""
 
 
 def sql_csat(lo, hi):
@@ -90,12 +95,6 @@ def sub_store(store, centre):
             "base": {"ym": store["base"]["ym"], "avg": {}, "svc": {}, "wn": {}, "total": 0}}
 
 
-def strip_drill(page):
-    """No raw-record drill-through on centre tables (it would list every centre's calls)."""
-    page = re.sub(r' data-(?:cls|code|scope|date|ym)="[^"]*"', "", page)
-    return page.replace(' title="Double-click for raw data"', "")
-
-
 def answered_share(store, centre, ym, queue="svc"):
     days = [d for d in store["facts"] if d[:7] == ym and d != store["today"]]
     every = store.get("centres") or {}
@@ -104,66 +103,128 @@ def answered_share(store, centre, ym, queue="svc"):
     return 100 * mine / total if total else None
 
 
-def section(store, centre, label, render_mod):
-    m = Model(sub_store(store, centre))
-    months = [ym for ym in m.months if ym >= "2026-03" and any(m.metric("svc", "vol", [d]) or m.metric("wn", "vol", [d])
-                                                              for d in m.days_of(ym, True))]
-    if not months:
-        return f'<section id="tab-{centre}" class="tab-panel"><p style="color:#888;padding:24px 0">No calls for {label} yet.</p></section>'
-    current = store["today"][:7]
-    has_wn = any(v.get("vol") for v in m.s["wn"].values())
-    share = {ym: answered_share(store, centre, ym) for ym in months}
-    sections = [(f"{label} — Service queue", [("Share of answered Service calls", "%", None, share)]
-                 + compare.queue_rows(m, "svc", months, skip=("missed",)))]
-    if has_wn:
-        sections.append((f"{label} — Wiom Net queue", compare.queue_rows(m, "wn", months, skip=("missed",))))
-    mom = compare.table(f"{label} — month on month", months, current, sections)
-
-    every = [n for _, n in render_mod.METRICS if n != "missed"]
-    blocks = []
-    for ym in reversed(months):
-        heads = [f"{month_label(ym)} Avg (MTD)", f"{month_label(render_mod.prev_month(ym))} Avg"]
-        win = render_mod.PREV_WINDOWS.get(ym)
-        heads += ([win[0]] if win else []) + [render_mod.day_label(d) for d in m.days_of(ym, True)[::-1]]
-        parts = [render_mod.metrics_table(m, ym, f"{label} — Service queue (calls its agents answered)", "svc", every, heads)]
-        if has_wn:
-            parts.append(render_mod.metrics_table(m, ym, f"{label} — Wiom Net queue", "wn", every[:-1], heads))
-        parts.append(render_mod.category_table(m, ym, heads))
-        blocks.append(f'<div class="centre-month" data-centre="{centre}" data-month="{ym}" style="display:none">'
-                      + render_mod.GAP.join(parts) + "</div>")
-    options = "".join(f'<option value="{ym}">{month_label(ym)}</option>' for ym in reversed(months))
-    return strip_drill(
-        f'<section id="tab-{centre}" class="tab-panel">{mom}'
-        f'<div class="curr-date-filter"><label style="font-weight:600;margin-right:8px">&#128197; Month view:</label>'
-        f'<select class="centre-pick" data-centre="{centre}" onchange="showCentreMonth(\'{centre}\')" '
-        f'style="padding:6px 14px;border-radius:6px;border:1.5px solid #e91e8c;font-size:14px;cursor:pointer;background:#fff;color:#222">'
-        f'{options}</select><span style="color:#666;font-size:11.5px">Calls answered by {html.escape(label)} agents. '
-        f'Unanswered calls have no agent, so they are not split by centre.</span></div>'
-        + "".join(blocks) + "</section>")
+# ── Centre-wise view: one tab per month, the three centres side by side ─────
+ROWS = [  # label, metric, kind, better ("up"/"down"/None)
+    ("Calls / day", "vol", "n", None), ("Missed call % (reached an agent, no disposition)", "missed", "%", "down"),
+    ("AHT", "aht", "aht", "down"), ("Agents logged / day", "agents", "n", None),
+    ("Calls per agent / day", "per_agent", "1dp", None), ("Transferred to AQ %", "transferred", "%", "down"),
+    ("CSAT %", "csat", "%", "up"), ("Repeat caller %", "repeat", "%", "down"), ("Low pain %", "low", "%", None)]
 
 
-SCRIPT = """<script>
-function showCentreMonth(c) {
-  var ym = document.querySelector('.centre-pick[data-centre="' + c + '"]').value;
-  document.querySelectorAll('.centre-month[data-centre="' + c + '"]').forEach(function (el) {
-    el.style.display = el.dataset.month === ym ? '' : 'none'; });
-}
-</script>"""
+def months_with_calls(store):
+    m = Model(store)
+    return [ym for ym in m.months if ym >= "2026-03"]
 
 
-def sections(store, render_mod):
-    return "".join(section(store, c, label, render_mod) for c, label in CENTRES) + SCRIPT
+def value(m, queue, name, ym):
+    if name == "per_agent":
+        vol, agents = m.month_metric(queue, "vol", ym), m.month_metric(queue, "agents", ym)
+        return vol / agents if vol and agents else None
+    return m.month_metric(queue, name, ym)
 
 
-def header_stats(store):
-    """Per-tab header numbers for the centre tabs (current month)."""
-    out = {"totals": {}, "aht": {}, "codes": {}}
-    for c, _ in CENTRES:
-        m = Model(sub_store(store, c))
-        ym = store["today"][:7]
-        days = m.days_of(ym, True)
-        tab = "tab-" + c
-        out["totals"][tab] = sum((m.s["svc"].get(d) or {}).get("vol", 0) + (m.s["wn"].get(d) or {}).get("vol", 0) for d in days)
-        out["aht"][tab] = compare.fmt("aht", m.month_metric("svc", "aht", ym))
-        out["codes"][tab] = sum(1 for k in m.month_rows(ym) if k[1])
-    return out
+def mark(values, better):
+    """Index of the best and worst centre for a row (only when at least two centres have a value)."""
+    got = [(v, i) for i, v in enumerate(values) if v is not None]
+    if better is None or len(got) < 2 or len({v for v, _ in got}) < 2:
+        return None, None
+    hi, lo = max(got)[1], min(got)[1]
+    return (hi, lo) if better == "up" else (lo, hi)
+
+
+def comparison_table(store, ym, total_m, models):
+    labels = [label for _, label in CENTRES]
+    heads = "".join(f"<th>{l}</th>" for l in labels) + "<th>All centres + unanswered</th>"
+    width = len(labels) + 2
+    band = lambda t: (f'<tr><td colspan="{width}" style="background:#1a4b2e;color:#fff;font-weight:500;padding:6px 10px;'
+                      f'font-size:13px;">{t}</td></tr>')
+    body = []
+    for queue, title in (("svc", "Service queue (High Pain + Low Pain)"), ("wn", "Wiom Net queue")):
+        if not total_m.month_metric(queue, "vol", ym):
+            continue
+        body.append(band(title))
+        share = [answered_share(store, c, ym, queue) for c, _ in CENTRES]
+        rows = [("Share of answered calls", "%", None, share, 100.0 if any(share) else None)]
+        for label, name, kind, better in ROWS:
+            if queue == "wn" and name == "low":
+                continue
+            vals = [value(cm, queue, name, ym) if cm.month_metric(queue, "vol", ym) else None for cm in models]
+            total = value(total_m, queue, name, ym)
+            if name == "missed":
+                label = "Missed call % (reached an agent, not dispositioned)"
+            rows.append((label, kind, better, vals, total))
+        # calls that never reached an agent: only the total column has them
+        days = total_m.days_of(ym)
+        all_vol = sum((total_m.s[queue].get(d) or {}).get("vol", 0) for d in days)
+        centre_vol = sum((((store.get("centres") or {}).get(c) or {}).get(queue) or {}).get(d, {}).get("vol", 0)
+                         for c in (store.get("centres") or {}) for d in days)
+        lost = all_vol - centre_vol
+        rows.append(("Never reached an agent (abandoned in queue) %", "%", "down", [None] * len(CENTRES),
+                     100 * lost / all_vol if all_vol else None))
+        for label, kind, better, vals, total in rows:
+            best, worst = mark(vals, better)
+            tds = ""
+            for i, v in enumerate(vals):
+                style = (' style="background:#E8F5E9;color:#2E7D32;font-weight:700"' if i == best else
+                         ' style="background:#FFEBEE;color:#C62828;font-weight:700"' if i == worst else "")
+                tds += f'<td class="num"{style}>{compare.fmt(kind, v)}</td>'
+            tds += f'<td class="num mtd avgcol">{compare.fmt(kind, total)}</td>'
+            body.append(f'<tr class="row-class"><td class="disp disp-class">{html.escape(label)}</td>{tds}</tr>')
+    return (f'<table class="dash metrics-dash" style="margin-bottom:24px"><thead><tr><th>Metric</th>{heads}</tr></thead>'
+            f'<tbody>{"".join(body)}</tbody></table>')
+
+
+def category_table(store, ym, total_m, models):
+    """Average calls per day by category for each centre (answered calls, both queues)."""
+    days = total_m.days_of(ym)
+    if not days:
+        return ""
+    tot = {}
+    for cm in models:
+        for key, ser in cm.series.items():
+            tot[key] = tot.get(key, 0) + sum(ser.get(d, 0) for d in days)
+    keys = [k for k, n in tot.items() if n]
+    classes = sorted({k[0] for k in keys}, key=class_sort_key)
+    labels = [label for _, label in CENTRES]
+    heads = "".join(f"<th>{l}<br><small>calls / day</small></th><th>{l}<br><small>share</small></th>" for l in labels)
+    body = []
+    for cls in classes:
+        codes = sorted((k for k in keys if k[0] == cls and k[1]), key=lambda k: -tot[k])
+        for key in [(cls, "")] + codes:
+            avgs = [cm.avg(key, days) for cm in models]
+            whole = sum(avgs)
+            cells = "".join(f'<td class="num">{a:.1f}</td><td class="num">{(100 * a / whole if whole else 0):.0f}%</td>'
+                            for a in avgs)
+            slug = re.sub(r"[^A-Za-z0-9]", "_", cls)
+            if key[1]:
+                body.append(f'<tr class="row-code code-of-{slug}"><td class="disp disp-code">{html.escape(key[1])}</td>{cells}</tr>')
+            elif codes:
+                body.append(f'<tr class="row-class"><td class="disp disp-class" data-toggle="{slug}"><span class="toggle-icon">'
+                            f'&#9660;</span> {html.escape(cls)}</td>{cells}</tr>')
+            else:
+                body.append(f'<tr class="row-class"><td class="disp disp-class">{html.escape(cls)}</td>{cells}</tr>')
+    return (f'<h3 style="margin:8px 0 8px;font-size:14px;font-weight:600;color:#1F3864;">Answered calls by category — '
+            f'{month_label(ym)}</h3><table class="dash"><thead><tr><th>Category</th>{heads}</tr></thead>'
+            f'<tbody>{"".join(body)}</tbody></table>')
+
+
+def panels(store):
+    """(buttons html, sections html) for the Centre-wise view."""
+    total_m = Model(store)
+    models = [Model(sub_store(store, c)) for c, _ in CENTRES]
+    months = months_with_calls(store)[::-1]
+    buttons, sections = [], []
+    for ym in months:
+        tab = f"tab-cw-{ym}"
+        mtd = " (MTD)" if ym == store["today"][:7] else ""
+        days = len(total_m.days_of(ym))
+        note = (f'<p style="color:#666;font-size:11.5px;margin:0 0 12px">{month_label(ym)}{mtd}: monthly averages of '
+                f'{days} complete day{"s" if days != 1 else ""}. Each call counts for the centre of the agent who took it; '
+                'green = best of the three centres, red = worst. Calls that never reached an agent have no centre, so '
+                'they appear only in the last column.</p>')
+        body = (comparison_table(store, ym, total_m, models) + category_table(store, ym, total_m, models)
+                if days else '<p style="color:#888;padding:24px 0">No complete day yet this month.</p>')
+        buttons.append(f'<button class="tab-btn" data-group="centre" data-target="{tab}">{month_label(ym)}</button>')
+        sections.append(f'<section id="{tab}" class="tab-panel"><h3 style="margin:0 0 6px;font-size:16px;color:#333">'
+                        f'Centre comparison — {month_label(ym)}{mtd}</h3>{note}{body}</section>')
+    return "".join(buttons), "".join(sections)

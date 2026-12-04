@@ -204,11 +204,13 @@ def refresh(store, now=None, full=False, query=None):
 
     # Centre tabs (Stefto, Vertex, CY)
     me = sys.modules[__name__]
-    old = s.get("centres") or {}
+    # CENTRES_VERSION changes when the centre figures are defined differently: then all history is re-read once
+    old = (s.get("centres") or {}) if s.get("centres_version") == centres.VERSION else {}
     clo = first if full or not old else lo
     fresh = centres.from_rows(query(centres.sql_facts(me, clo, today)), query(centres.sql_metrics(me, clo, today)),
                               query(centres.sql_csat(clo, today)), facts_from)
     s["centres"] = centres.merge(old, fresh, lambda d: d < clo)
+    s["centres_version"] = centres.VERSION
 
     # unique callers per month, for the contact rate
     known = any("callers" in v for v in s["months"].values())

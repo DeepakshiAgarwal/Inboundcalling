@@ -156,6 +156,20 @@ class Tests(unittest.TestCase):
         self.assertIn("2026-11-01", kept["cy"]["facts"])
         self.assertIn("2026-11-24", kept["cy"]["facts"])
 
+    def test_repeat_within_7_days(self):
+        import logic
+        store = {**SNAP, "svc": {"2026-11-20": {"vol": 100, "repeat_den": 100, "repeat": 10, "repeat7": 30},
+                                 "2026-11-21": {"vol": 50, "repeat_den": 50, "repeat": 5, "repeat7": 15},
+                                 "2026-11-22": {"vol": 50, "repeat_den": 50, "repeat": 5}}}       # older day without it
+        m = logic.Model(store)
+        self.assertEqual(m.metric("svc", "repeat7", ["2026-11-20", "2026-11-21", "2026-11-22"]), 30.0)
+        self.assertIsNone(m.metric("svc", "repeat7", ["2026-11-22"]))
+        self.assertIn("WITH c AS", p.sql_repeat("2026-11-20", "2026-11-25"))
+        self.assertIn("DATEADD(day, -7, DATE '2026-11-20')", p.sql_repeat("2026-11-20", "2026-11-25"))
+        page = render(SNAP)
+        self.assertIn("Repeat caller % (within 7 days)", page.split('id="tab-mom"')[1].split("</section>")[0])
+        self.assertNotIn("7 days)", page.split('id="tab-2026-11"')[1].split("</section>")[0])   # month tabs unchanged
+
     def test_fetch_retries_dropped_connections_only(self):
         import io
         import urllib.error

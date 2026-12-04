@@ -56,7 +56,8 @@ def table(title, months, current, sections):
 QUEUE_ROWS = [  # label, metric name, kind, better
     ("Calls / day", "vol", "n", None), ("Missed call %", "missed", "%", "down"), ("AHT", "aht", "aht", "down"),
     ("Agents logged / day", "agents", "n", None), ("Transferred to AQ %", "transferred", "%", "down"),
-    ("CSAT %", "csat", "%", "up"), ("Repeat caller %", "repeat", "%", "down"), ("Low pain %", "low", "%", None)]
+    ("CSAT %", "csat", "%", "up"), ("Repeat caller % (same day)", "repeat", "%", "down"),
+    ("Repeat caller % (within 7 days)", "repeat7", "%", "down"), ("Low pain %", "low", "%", None)]
 
 
 def queue_rows(m, queue, months, skip=()):

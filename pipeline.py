@@ -88,10 +88,15 @@ FROM {TABLE} WHERE {BOTH} AND {WN_OPEN} AND {INBOUND} AND {span(lo, hi)} GROUP B
 
 
 def sql_repeat(lo, hi):
-    """Repeat = calls beyond a number's first call that day (Wiom Net: all hours)."""
-    return f"""SELECT TO_VARCHAR(CALL_TIME::DATE, 'YYYY-MM-DD') AS D, {Q} AS QG, COUNT(*) AS DEN,
-       COUNT(*) - COUNT(DISTINCT PHONE) AS REP
-FROM {TABLE} WHERE {BOTH} AND {INBOUND} AND {span(lo, hi)} GROUP BY 1, 2"""
+    """REP  = calls beyond a number's first call that day (Wiom Net: all hours).
+    REP7 = calls whose number had called the same queue in the 7 days before (earlier that day included)."""
+    return f"""WITH c AS (
+  SELECT CALL_TIME, {Q} AS QG, PHONE, LAG(CALL_TIME) OVER (PARTITION BY {Q}, PHONE ORDER BY CALL_TIME) AS PREV
+  FROM {TABLE} WHERE {BOTH} AND {INBOUND}
+    AND CALL_TIME >= DATEADD(day, -7, DATE '{lo}') AND CALL_TIME::DATE <= DATE '{hi}')
+SELECT TO_VARCHAR(CALL_TIME::DATE, 'YYYY-MM-DD') AS D, QG, COUNT(*) AS DEN,
+       COUNT(*) - COUNT(DISTINCT PHONE) AS REP, COUNT_IF(PREV >= DATEADD(day, -7, CALL_TIME)) AS REP7
+FROM c WHERE {span(lo, hi)} GROUP BY 1, 2"""
 
 
 # ── rows -> store ───────────────────────────────────────────────────────────
@@ -177,10 +182,15 @@ def refresh(store, now=None, full=False, query=None):
         if rec is not None:
             rec.update({k.lower(): int(r[k] or 0) for k in ("VOL", "MISSED", "TRANSFERRED", "LOW", "AGENTS")})
             rec["aht"] = float(r["AHT"] or 0)
-    for r in query(sql_repeat(lo, today)):
+    # the 7-day repeat rate was added later: read it for all history once
+    rlo = lo if s.get("repeat7_ready") else first
+    for r in query(sql_repeat(rlo, today)):
         rec = s[r["QG"]].get(r["D"])
         if rec is not None:
             rec["repeat"], rec["repeat_den"] = int(r["REP"] or 0), int(r["DEN"] or 0)
+            if r.get("REP7") is not None:
+                rec["repeat7"] = int(r["REP7"])
+    s["repeat7_ready"] = True
 
     # Current tab
     s["hourly"], s["wn_hourly"] = hourly_from(query(sql_hourly(hlo, today)))

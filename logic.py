@@ -170,6 +170,10 @@ class Model:
             return vol / len(recs)
         if name in ("missed", "transferred"):                # volume-weighted
             return 100 * sum(get(name)) / vol if vol else 0.0
+        if name == "repeat7":                                 # volume-weighted, days that have it
+            have = [r for r in recs if "repeat7" in r]
+            den = sum(r.get("repeat_den") or 0 for r in have)
+            return 100 * sum(r["repeat7"] for r in have) / den if den else None
         if name == "repeat":                                  # volume-weighted
             den = sum(get("repeat_den"))
             return 100 * sum(get("repeat")) / den if den else None

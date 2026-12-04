@@ -10,7 +10,7 @@ import re
 import compare
 from logic import Model, class_sort_key, month_label
 
-VERSION = 2                     # 2: repeat callers counted across centres
+VERSION = 3                     # 2: repeat callers counted across centres; 3: 7-day repeat rate
 CENTRES = [("stefto", "Stefto"), ("vertex", "Vertex"), ("cy", "CY")]
 DOMAINS = {"cy": ("cyfuture.in", "cyfurure.in", "ctfuture.in"), "stefto": ("stefto.in", "stefto.com"),
            "vertex": ("vertex.in",)}
@@ -31,16 +31,21 @@ GROUP BY 1, 2, 3, 4, 5 /* centre facts */"""
 
 def sql_metrics(p, lo, hi):
     """Repeat = the call was not the customer's first call that day in that queue, whichever centre took the
-    earlier one; summed over centres and unanswered calls this gives the overall repeat count."""
+    earlier one; summed over centres and unanswered calls this gives the overall repeat count.
+    Repeat (7 days) = the same number called that queue in the 7 days before, at any centre."""
     return f"""WITH c AS (
-  SELECT *, ROW_NUMBER() OVER (PARTITION BY CALL_TIME::DATE, {p.Q}, PHONE ORDER BY CALL_TIME) AS NTH
-  FROM {p.TABLE} WHERE {p.BOTH} AND {p.INBOUND} AND {p.span(lo, hi)})
+  SELECT *, ROW_NUMBER() OVER (PARTITION BY CALL_TIME::DATE, {p.Q}, PHONE ORDER BY CALL_TIME) AS NTH,
+         LAG(CALL_TIME) OVER (PARTITION BY {p.Q}, PHONE ORDER BY CALL_TIME) AS PREV
+  FROM {p.TABLE} WHERE {p.BOTH} AND {p.INBOUND}
+    AND CALL_TIME >= DATEADD(day, -7, DATE '{lo}') AND CALL_TIME::DATE <= DATE '{hi}')
 SELECT TO_VARCHAR(CALL_TIME::DATE, 'YYYY-MM-DD') AS D, {centre_of('USER_ID')} AS C, {p.Q} AS QG,
        COUNT(*) AS VOL, COUNT_IF({p.MISSED}) AS MISSED,
        COUNT_IF(DISPOSITION_CODE = 'user.transferred.to.aq') AS TRANSFERRED,
        COUNT_IF(QUEUE_NAME = 'low_pain_queue') AS LOW, COUNT(DISTINCT USER_ID) AS AGENTS,
-       AVG(IFF({p.TALK} > 0, {p.HANDLE}, NULL)) AS AHT, COUNT_IF(NTH > 1) AS REP
-FROM c WHERE {p.WN_OPEN} AND NULLIF(TRIM(USER_ID), '') IS NOT NULL GROUP BY 1, 2, 3 /* centre metrics */"""
+       AVG(IFF({p.TALK} > 0, {p.HANDLE}, NULL)) AS AHT, COUNT_IF(NTH > 1) AS REP,
+       COUNT_IF(PREV >= DATEADD(day, -7, CALL_TIME)) AS REP7
+FROM c WHERE {p.span(lo, hi)} AND {p.WN_OPEN} AND NULLIF(TRIM(USER_ID), '') IS NOT NULL
+GROUP BY 1, 2, 3 /* centre metrics */"""
 
 
 def sql_csat(lo, hi):
@@ -70,7 +75,8 @@ def from_rows(facts, metrics, csat, facts_from):
         blank(r["C"])[r["QG"]][r["D"]] = {
             "vol": vol, "missed": int(r["MISSED"] or 0), "transferred": int(r["TRANSFERRED"] or 0),
             "low": int(r["LOW"] or 0), "agents": int(r["AGENTS"] or 0), "aht": float(r["AHT"] or 0),
-            "repeat": int(r["REP"] or 0), "repeat_den": vol, "csat": None}
+            "repeat": int(r["REP"] or 0), "repeat_den": vol, "csat": None,
+            **({"repeat7": int(r["REP7"])} if r.get("REP7") is not None else {})}
     for r in csat:
         rec = blank(r["C"])[r["QG"]].get(r["D"])
         if rec is not None and int(r["TOTAL"] or 0):

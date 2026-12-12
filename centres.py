@@ -10,7 +10,7 @@ import re
 import compare
 from logic import Model, class_sort_key, month_label
 
-VERSION = 3                     # 2: repeat callers counted across centres; 3: 7-day repeat rate
+VERSION = 4                     # 2: repeat callers counted across centres; 3: 7-day repeat rate; 4: CSAT trigger %
 CENTRES = [("stefto", "Stefto"), ("vertex", "Vertex"), ("cy", "CY")]
 DOMAINS = {"cy": ("cyfuture.in", "cyfurure.in", "ctfuture.in"), "stefto": ("stefto.in", "stefto.com"),
            "vertex": ("vertex.in",)}
@@ -48,18 +48,22 @@ FROM c WHERE {p.span(lo, hi)} AND {p.WN_OPEN} AND NULLIF(TRIM(USER_ID), '') IS N
 GROUP BY 1, 2, 3 /* centre metrics */"""
 
 
-def sql_csat(lo, hi):
+def sql_csat(lo, hi, wn_hours=(9, 21)):
+    """CSAT and survey triggers by the centre of the agent. Every FEEDBACKREPORT row is a call the agent sent to
+    the CSAT survey (CSAT-Campaign), rated or not, so TRIGGERED = calls sent to the survey. Its CALL_ID is the
+    transfer leg's id, so it cannot be matched to the inbound call; triggers are counted per centre and day."""
     return f"""WITH f AS (
   SELECT DISTINCT CALL_ID, QUEUE_NAME, FEEDBACK_INPUT, AGENT_ID,
          COALESCE(TRY_TO_TIMESTAMP_NTZ(CALL_DATE_AND_TIME, 'MM/DD/YY HH12:MI AM'),
-                  TRY_TO_TIMESTAMP_NTZ(CALL_DATE_AND_TIME, 'YYYY-MM-DD HH24:MI:SS'))::DATE AS DT
+                  TRY_TO_TIMESTAMP_NTZ(CALL_DATE_AND_TIME, 'YYYY-MM-DD HH24:MI:SS')) AS TS
   FROM PROD_DB.AMEYO_MAIL.FEEDBACKREPORT
   WHERE QUEUE_NAME IN ('high_pain_queue', 'low_pain_queue', 'Wiom_Net_Queue'))
-SELECT TO_VARCHAR(DT, 'YYYY-MM-DD') AS D, {centre_of('AGENT_ID')} AS C,
+SELECT TO_VARCHAR(TS::DATE, 'YYYY-MM-DD') AS D, {centre_of('AGENT_ID')} AS C,
        IFF(QUEUE_NAME = 'Wiom_Net_Queue', 'wn', 'svc') AS QG,
        COUNT_IF(FEEDBACK_INPUT IN ('4', '5')) AS POSITIVE,
-       COUNT_IF(FEEDBACK_INPUT IN ('1', '2', '3', '4', '5')) AS TOTAL
-FROM f WHERE DT >= DATE '{lo}' AND DT <= DATE '{hi}' GROUP BY 1, 2, 3 /* centre csat */"""
+       COUNT_IF(FEEDBACK_INPUT IN ('1', '2', '3', '4', '5')) AS TOTAL,
+       COUNT_IF(QUEUE_NAME <> 'Wiom_Net_Queue' OR HOUR(TS) BETWEEN {wn_hours[0]} AND {wn_hours[-1]}) AS TRIGGERED
+FROM f WHERE TS::DATE >= DATE '{lo}' AND TS::DATE <= DATE '{hi}' GROUP BY 1, 2, 3 /* centre csat */"""
 
 
 def from_rows(facts, metrics, csat, facts_from):
@@ -77,10 +81,19 @@ def from_rows(facts, metrics, csat, facts_from):
             "low": int(r["LOW"] or 0), "agents": int(r["AGENTS"] or 0), "aht": float(r["AHT"] or 0),
             "repeat": int(r["REP"] or 0), "repeat_den": vol, "csat": None,
             **({"repeat7": int(r["REP7"])} if r.get("REP7") is not None else {})}
+    # survey triggers: a day the survey file has rows for gives 0 to centres with none that day
+    surveyed = {(r["QG"], r["D"]) for r in csat if r.get("TRIGGERED") is not None}
+    for c in out.values():
+        for q in ("svc", "wn"):
+            for d, rec in c[q].items():
+                if (q, d) in surveyed:
+                    rec["trig"] = 0
     for r in csat:
         rec = blank(r["C"])[r["QG"]].get(r["D"])
         if rec is not None and int(r["TOTAL"] or 0):
             rec["csat"] = 100 * int(r["POSITIVE"]) / int(r["TOTAL"])
+        if rec is not None and r.get("TRIGGERED") is not None:
+            rec["trig"] = int(r["TRIGGERED"])
     return out
 
 
@@ -114,7 +127,17 @@ ROWS = [  # label, metric, kind, better ("up"/"down"/None)
     ("Calls / day", "vol", "n", None), ("Missed call % (reached an agent, no disposition)", "missed", "%", "down"),
     ("AHT", "aht", "aht", "down"), ("Agents logged / day", "agents", "n", None),
     ("Calls per agent / day", "per_agent", "1dp", None), ("Transferred to AQ %", "transferred", "%", "down"),
-    ("CSAT %", "csat", "%", "up"), ("Repeat caller %", "repeat", "%", "down"), ("Low pain %", "low", "%", None)]
+    ("CSAT %", "csat", "%", "up"), ("CSAT trigger % (answered calls sent to the survey)", "trig", "%", "up"),
+    ("Repeat caller %", "repeat", "%", "down"), ("Low pain %", "low", "%", None)]
+
+
+def trig_all(store, queue, days):
+    """CSAT trigger % over every answered call (all centres, incl. agents with no known centre)."""
+    every = (store.get("centres") or {}).values()
+    recs = [(c.get(queue) or {}).get(d) or {} for c in every for d in days]
+    recs = [r for r in recs if "trig" in r]
+    vol = sum(r.get("vol") or 0 for r in recs)
+    return 100 * sum(r["trig"] for r in recs) / vol if vol else None
 
 
 def months_with_calls(store):
@@ -155,7 +178,7 @@ def comparison_table(store, ym, total_m, models):
             if queue == "wn" and name == "low":
                 continue
             vals = [value(cm, queue, name, ym) if cm.month_metric(queue, "vol", ym) else None for cm in models]
-            total = value(total_m, queue, name, ym)
+            total = (trig_all(store, queue, total_m.days_of(ym)) if name == "trig" else value(total_m, queue, name, ym))
             if name == "missed":
                 label = "Missed call % (reached an agent, not dispositioned)"
             rows.append((label, kind, better, vals, total))
@@ -227,7 +250,8 @@ def panels(store):
         note = (f'<p style="color:#666;font-size:11.5px;margin:0 0 12px">{month_label(ym)}{mtd}: monthly averages of '
                 f'{days} complete day{"s" if days != 1 else ""}. Each call counts for the centre of the agent who took it; '
                 'green = best of the three centres, red = worst. Calls that never reached an agent have no centre, so '
-                'they appear only in the last column.</p>')
+                'they appear only in the last column. CSAT trigger % = answered calls the agent sent to the CSAT '
+                'survey (rated or not) ÷ answered calls; in the last column it covers answered calls only.</p>')
         body = (comparison_table(store, ym, total_m, models) + category_table(store, ym, total_m, models)
                 if days else '<p style="color:#888;padding:24px 0">No complete day yet this month.</p>')
         buttons.append(f'<button class="tab-btn" data-group="centre" data-target="{tab}">{month_label(ym)}</button>')

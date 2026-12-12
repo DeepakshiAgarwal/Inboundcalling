@@ -135,7 +135,8 @@ class Tests(unittest.TestCase):
                  {"D": "2026-11-24", "C": "stefto", "QG": "wn", "CLS": "Wiom Net", "CODE": "OTP not received", "N": 4}]
         metrics = [{"D": "2026-11-24", "C": c, "QG": q, "VOL": v, "MISSED": 0, "TRANSFERRED": 1, "LOW": v // 2,
                     "AGENTS": 3, "AHT": 250.7, "REP": 2} for c, q, v in (("cy", "svc", 30), ("vertex", "svc", 10), ("stefto", "wn", 4))]
-        csat = [{"D": "2026-11-24", "C": "cy", "QG": "svc", "POSITIVE": 8, "TOTAL": 10}]
+        csat = [{"D": "2026-11-24", "C": "cy", "QG": "svc", "POSITIVE": 8, "TOTAL": 10, "TRIGGERED": 12},
+                {"D": "2026-11-24", "C": "vertex", "QG": "svc", "POSITIVE": 0, "TOTAL": 0, "TRIGGERED": 9}]
         data = centres.from_rows(facts, metrics, csat, p.facts_from)
         self.assertEqual(data["cy"]["svc"]["2026-11-24"]["csat"], 80.0)
         store = {**SNAP, "centres": data, "months": {**SNAP["months"], "2026-11": {**SNAP["months"]["2026-11"], "callers": 22000}}}
@@ -150,6 +151,12 @@ class Tests(unittest.TestCase):
             self.assertIn(f"<th>{label}</th>", nov)
         self.assertIn("Never reached an agent", nov)
         self.assertIn("75.0%", nov)                                                           # CY share of answered
+        trig = nov.split("CSAT trigger % (answered")[1].split("</tr>")[0]
+        self.assertIn("40.0%", trig)                                                          # CY 12 of 30
+        self.assertIn("90.0%", trig)                                                          # Vertex 9 of 10
+        self.assertIn("52.5%", trig)                                                          # all answered: 21 of 40
+        self.assertIn("AS TRIGGERED", centres.sql_csat("2026-11-01", "2026-11-02"))
+        self.assertNotIn("trig", data["stefto"]["wn"]["2026-11-24"])                           # no survey rows that day
         self.assertIn("All metrics — month on month (March to now)", page)
         self.assertIn("Unique callers % of active customers", page)
         kept = centres.merge({"cy": {"facts": {"2026-11-01": {}}, "svc": {}, "wn": {}}}, data, lambda d: d < "2026-11-20")

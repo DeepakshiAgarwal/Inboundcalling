@@ -10,15 +10,21 @@ import re
 import compare
 from logic import Model, class_sort_key, month_label
 
-VERSION = 4                     # 2: repeat callers counted across centres; 3: 7-day repeat rate; 4: CSAT trigger %
+VERSION = 5                     # 2: repeat callers counted across centres; 3: 7-day repeat rate; 4: CSAT trigger %
+                                # 5: IDs written with a dot instead of @ (aman.stefto.in)
 CENTRES = [("stefto", "Stefto"), ("vertex", "Vertex"), ("cy", "CY")]
 DOMAINS = {"cy": ("cyfuture.in", "cyfurure.in", "ctfuture.in"), "stefto": ("stefto.in", "stefto.com"),
            "vertex": ("vertex.in",)}
 
 
 def centre_of(column):
-    dom = f"LOWER(SPLIT_PART({column}, '@', 2))"
-    whens = " ".join(f"WHEN {dom} IN ({', '.join(repr(d) for d in ds)}) THEN '{c}'" for c, ds in DOMAINS.items())
+    """Centre from the agent ID's domain: 'name@stefto.in', and also 'name.stefto.in' (some IDs have no @)."""
+    agent = f"LOWER(TRIM({column}))"
+    dom = f"SPLIT_PART({agent}, '@', 2)"
+    whens = " ".join(
+        f"WHEN {dom} IN ({', '.join(repr(d) for d in ds)}) OR "
+        f"(NOT CONTAINS({agent}, '@') AND ({' OR '.join(f'ENDSWITH({agent}, {chr(39)}.{d}{chr(39)})' for d in ds)})) "
+        f"THEN '{c}'" for c, ds in DOMAINS.items())
     return f"CASE {whens} ELSE 'other' END"
 
 

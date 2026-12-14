@@ -150,6 +150,7 @@ class Tests(unittest.TestCase):
         for _, label in centres.CENTRES:
             self.assertIn(f"<th>{label}</th>", nov)
         self.assertNotIn("Never reached an agent", nov)
+        self.assertNotIn("Missed call %", nov)
         self.assertIn("75.0%", nov)                                                           # CY share of answered
         trig = nov.split("CSAT trigger % (answered")[1].split("</tr>")[0]
         self.assertIn("40.0%", trig)                                                          # CY 12 of 30

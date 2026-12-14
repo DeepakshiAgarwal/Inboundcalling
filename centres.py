@@ -124,7 +124,7 @@ def answered_share(store, centre, ym, queue="svc"):
 
 # ── Centre-wise view: one tab per month, the three centres side by side ─────
 ROWS = [  # label, metric, kind, better ("up"/"down"/None)
-    ("Calls / day", "vol", "n", None), ("Missed call % (reached an agent, no disposition)", "missed", "%", "down"),
+    ("Calls / day", "vol", "n", None),
     ("AHT", "aht", "aht", "down"), ("Agents logged / day", "agents", "n", None),
     ("Calls per agent / day", "per_agent", "1dp", None), ("Transferred to AQ %", "transferred", "%", "down"),
     ("CSAT %", "csat", "%", "up"), ("CSAT trigger % (answered calls sent to the survey)", "trig", "%", "up"),
@@ -179,8 +179,6 @@ def comparison_table(store, ym, total_m, models):
                 continue
             vals = [value(cm, queue, name, ym) if cm.month_metric(queue, "vol", ym) else None for cm in models]
             total = (trig_all(store, queue, total_m.days_of(ym)) if name == "trig" else value(total_m, queue, name, ym))
-            if name == "missed":
-                label = "Missed call % (reached an agent, not dispositioned)"
             rows.append((label, kind, better, vals, total))
         for label, kind, better, vals, total in rows:
             best, worst = mark(vals, better)

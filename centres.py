@@ -182,14 +182,6 @@ def comparison_table(store, ym, total_m, models):
             if name == "missed":
                 label = "Missed call % (reached an agent, not dispositioned)"
             rows.append((label, kind, better, vals, total))
-        # calls that never reached an agent: only the total column has them
-        days = total_m.days_of(ym)
-        all_vol = sum((total_m.s[queue].get(d) or {}).get("vol", 0) for d in days)
-        centre_vol = sum((((store.get("centres") or {}).get(c) or {}).get(queue) or {}).get(d, {}).get("vol", 0)
-                         for c in (store.get("centres") or {}) for d in days)
-        lost = all_vol - centre_vol
-        rows.append(("Never reached an agent (abandoned in queue) %", "%", "down", [None] * len(CENTRES),
-                     100 * lost / all_vol if all_vol else None))
         for label, kind, better, vals, total in rows:
             best, worst = mark(vals, better)
             tds = ""
@@ -250,7 +242,7 @@ def panels(store):
         note = (f'<p style="color:#666;font-size:11.5px;margin:0 0 12px">{month_label(ym)}{mtd}: monthly averages of '
                 f'{days} complete day{"s" if days != 1 else ""}. Each call counts for the centre of the agent who took it; '
                 'green = best of the three centres, red = worst. Calls that never reached an agent have no centre, so '
-                'they appear only in the last column. CSAT trigger % = answered calls the agent sent to the CSAT '
+                'they are counted only in the last column. CSAT trigger % = answered calls the agent sent to the CSAT '
                 'survey (rated or not) ÷ answered calls; in the last column it covers answered calls only.</p>')
         body = (comparison_table(store, ym, total_m, models) + category_table(store, ym, total_m, models)
                 if days else '<p style="color:#888;padding:24px 0">No complete day yet this month.</p>')

@@ -149,7 +149,7 @@ class Tests(unittest.TestCase):
         self.assertNotIn('data-scope', nov)                                                   # no drill-through
         for _, label in centres.CENTRES:
             self.assertIn(f"<th>{label}</th>", nov)
-        self.assertIn("Never reached an agent", nov)
+        self.assertNotIn("Never reached an agent", nov)
         self.assertIn("75.0%", nov)                                                           # CY share of answered
         trig = nov.split("CSAT trigger % (answered")[1].split("</tr>")[0]
         self.assertIn("40.0%", trig)                                                          # CY 12 of 30

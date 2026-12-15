@@ -1,0 +1,35 @@
+name: Hourly slot report to Slack
+
+on:
+  schedule:
+    # Every hour at :05 IST, 09:05-22:05 IST (UTC 03:35-16:35); each run covers today up to the last full hour.
+    # GitHub can start scheduled runs late or skip some.
+    - cron: "35 3-16 * * *"
+  workflow_dispatch:        # "Run workflow" button posts now
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slot-report
+  cancel-in-progress: true
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Does nothing until the SLACK_SLOT_WEBHOOK_URL secret is added (a Slack incoming webhook for the channel).
+      - name: Post slot report
+        env:
+          METABASE_URL: https://metabase.wiom.in
+          METABASE_DATABASE_ID: "113"
+          METABASE_API_KEY: ${{ secrets.METABASE_API_KEY }}
+          SLACK_SLOT_WEBHOOK_URL: ${{ secrets.SLACK_SLOT_WEBHOOK_URL }}
+        run: python slot_report.py

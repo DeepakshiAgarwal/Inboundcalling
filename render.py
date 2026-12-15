@@ -9,6 +9,7 @@ from pathlib import Path
 import callback
 import centres
 import compare
+import hourly
 import missed_callback
 from logic import PALETTE, PREV_WINDOWS, Model, mean, mmss, month_label, prev_month, spike_pct
 
@@ -124,6 +125,7 @@ def month_section(m, ym):
     return (f'<section id="tab-{ym}" class="tab-panel">'
             + metrics_table(m, ym, "Service Queue (High Pain + Low Pain)", "svc", every, heads) + GAP
             + metrics_table(m, ym, "Wiom Net Queue", "wn", every[:-1], heads) + GAP
+            + hourly.month_table(m, ym) + GAP
             + category_table(m, ym, heads) + "</section>")
 
 
@@ -196,7 +198,7 @@ def render(store):
     cats, codes = m.mom_cat_series(), m.mom_code_series()
     cat_table, code_table = mom_tables(m, cats, codes)
     totals, code_counts, miss, aht, paying, active = m.per_tab()
-    cw_buttons, cw_sections = centres.panels(store)
+    cw_buttons, cw_sections = centres.panels(store, hourly.centre_table)
     for d in (totals, code_counts, miss, aht, paying, active):        # centre-wise month tabs: same header numbers
         d.update({"tab-cw-" + k[4:]: v for k, v in list(d.items()) if re.fullmatch(r"tab-\d{4}-\d{2}", k)})
     svc_miss, wn_miss = m.miss_mom("svc"), m.miss_mom("wn")

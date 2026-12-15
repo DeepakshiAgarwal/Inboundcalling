@@ -274,7 +274,7 @@ def category_table(store, ym, total_m, models):
             f'<tbody>{"".join(body)}</tbody></table>')
 
 
-def panels(store):
+def panels(store, hourly_table=lambda store, ym, days: ""):
     """(buttons html, sections html) for the Centre-wise view."""
     total_m = Model(store)
     models = [Model(sub_store(store, c)) for c, _ in CENTRES]
@@ -289,7 +289,8 @@ def panels(store):
                 'green = best of the three centres, red = worst. Calls that never reached an agent have no centre, so '
                 'they are counted only in the last column. CSAT trigger % = answered calls the agent sent to the CSAT '
                 'survey (rated or not) ÷ answered calls; in the last column it covers answered calls only.</p>')
-        body = (comparison_table(store, ym, total_m, models) + category_table(store, ym, total_m, models)
+        body = (comparison_table(store, ym, total_m, models)
+                + hourly_table(store, ym, total_m.days_of(ym)) + category_table(store, ym, total_m, models)
                 if days else '<p style="color:#888;padding:24px 0">No complete day yet this month.</p>')
         buttons.append(f'<button class="tab-btn" data-group="centre" data-target="{tab}">{month_label(ym)}</button>')
         sections.append(f'<section id="{tab}" class="tab-panel"><h3 style="margin:0 0 6px;font-size:16px;color:#333">'

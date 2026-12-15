@@ -11,6 +11,7 @@ from pathlib import Path
 
 import callback
 import centres
+import hourly
 import missed_callback
 import metabase
 from logic import FLAT_CLASSES, HOURLY_DAYS, HOURS, SALES_QUEUE_CLASSES, WN_HOURS, add_days
@@ -222,6 +223,12 @@ def refresh(store, now=None, full=False, query=None):
                               query(centres.sql_cat_csat(me, clo, today)), roll_up)
     s["centres"] = centres.merge(old, fresh, lambda d: d < clo)
     s["centres_version"] = centres.VERSION
+
+    # hourly call flow on the month tabs (first time: all history)
+    old = s.get("hours") or {}
+    hfrom = max(hourly.START, first) if full or not old else lo
+    s["hours"] = ({d: v for d, v in old.items() if d < hfrom}
+                  | hourly.from_rows(query(hourly.sql(sys.modules[__name__], hfrom, today))))
 
     # unique callers per month, for the contact rate
     known = any("callers" in v for v in s["months"].values())

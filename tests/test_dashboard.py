@@ -22,7 +22,8 @@ NOW = dt.datetime(2026, 11, 25, 9, 15, tzinfo=p.IST)
 def fake_query(sql, params=None):
     """Answers each pipeline query with the rows Snowflake would return for the snapshot."""
     import re
-    if "/* callback" in sql or "/* missed callbacks" in sql or "/* centre" in sql or "/* monthly callers" in sql:
+    if "/* callback" in sql or "/* missed callbacks" in sql or "/* centre" in sql or "/* monthly callers" in sql \
+            or "/* hourly flow" in sql:
         return []
     lo, hi = re.findall(r"CALL_TIME::DATE [<>]= DATE '([\d-]+)'", sql)[-2:]
     days = [d for d in SNAP["facts"] if lo <= d <= hi]
@@ -175,6 +176,27 @@ class Tests(unittest.TestCase):
         kept = centres.merge({"cy": {"facts": {"2026-11-01": {}}, "svc": {}, "wn": {}}}, data, lambda d: d < "2026-11-20")
         self.assertIn("2026-11-01", kept["cy"]["facts"])
         self.assertIn("2026-11-24", kept["cy"]["facts"])
+
+    def test_hourly_call_flow(self):
+        import hourly
+        rows = [(d, h, "svc", c, n) for d in SNAP["facts"] if "2026-11" <= d < "2026-11-25"
+                for h, c, n in ((8, "cy", 10), (8, "", 5), (18, "stefto", 30), (18, "cy", 5))]
+        rows += [("2026-11-25", 8, "svc", "cy", 7), ("2026-11-24", 21, "wn", "stefto", 3)]
+        data = hourly.from_rows([dict(zip(("D", "H", "QG", "C", "N"), r)) for r in rows])
+        self.assertEqual(data["2026-11-24"]["svc"]["8"], {"cy": 10, "": 5})
+        page = render({**SNAP, "hours": data})
+        row = lambda tab, label: page.split(f'id="{tab}"')[1].split("</section>")[0].split(
+            "Hourly call flow")[1].split(f">{label}</td>")[1].split("</tr>")[0]
+        eight, total = row("tab-2026-11", "8 AM – 9 AM"), row("tab-2026-11", "Total")
+        self.assertIn('avgcol">15<br><small>30.0%</small>', eight)                # 15 of 50 calls a day
+        self.assertIn('<td class="num">7</td>', eight)                            # today: calls only
+        self.assertIn("50<br><small>100.0%</small>", total)
+        self.assertIn("<b style="color:#D81B60">35</b><br><small>70.0%</small>", row("tab-2026-11", "6 PM – 7 PM"))
+        eight = row("tab-cw-2026-11", "8 AM – 9 AM")                              # Stefto 0, Vertex none, CY 10 of 15
+        self.assertIn('<td class="num">0</td><td class="num">0.0%</td><td class="num">—</td><td class="num">—</td>'
+                      '<td class="num"><b style="color:#D81B60">10</b></td><td class="num"><b style="color:#D81B60">66.7%</b></td>', eight)
+        self.assertEqual(hourly.hour_label(11), "11 AM – 12 PM")
+        self.assertNotIn("Hourly call flow", render(SNAP))                        # nothing without data
 
     def test_repeat_within_7_days(self):
         import logic

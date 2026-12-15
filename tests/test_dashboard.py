@@ -167,7 +167,11 @@ class Tests(unittest.TestCase):
         self.assertIn("AS TRIGGERED", centres.sql_csat("2026-11-01", "2026-11-02"))
         self.assertNotIn("trig", data["stefto"]["wn"]["2026-11-24"])                           # no survey rows that day
         self.assertIn("All metrics — month on month (March to now)", page)
-        self.assertIn("Unique callers % of active customers", page)
+        rate = page.split('disp-class">Unique callers % of active customers</td>')[1].split("</tr>")[0]
+        self.assertIn('<td class="num mtd avgcol">Not finished</td><td class="num">—</td>', rate)    # running month
+        done = render({**store, "today": "2026-12-02"})
+        rate = done.split('disp-class">Unique callers % of active customers</td>')[1].split("</tr>")[0]
+        self.assertIn(f"{100 * 22000 / store['months']['2026-11']['active']:.1f}%", rate)     # shown once it has ended
         kept = centres.merge({"cy": {"facts": {"2026-11-01": {}}, "svc": {}, "wn": {}}}, data, lambda d: d < "2026-11-20")
         self.assertIn("2026-11-01", kept["cy"]["facts"])
         self.assertIn("2026-11-24", kept["cy"]["facts"])

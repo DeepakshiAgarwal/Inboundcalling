@@ -4,9 +4,15 @@ import html
 from logic import mmss, month_label
 
 
+NOT_FINISHED = "Not finished"
+WHOLE_MONTH = ("Unique callers in the month", "Unique callers % of active customers")   # build up over the month
+
+
 def fmt(kind, v):
     if v is None:
         return "—"
+    if isinstance(v, str):
+        return html.escape(v)
     if kind == "aht":
         return mmss(v)
     if kind == "%":
@@ -45,6 +51,8 @@ def table(title, months, current, sections):
             tds = "".join(f'<td class="num{" mtd avgcol" if ym == current else ""}">{fmt(kind, values.get(ym))}</td>'
                           for ym in months)
             last = [values.get(ym) for ym in months[-2:]]
+            if label in WHOLE_MONTH and months[-1] == current:      # part month against a full one: no change shown
+                last[-1] = None
             body.append(f'<tr class="row-class"><td class="disp disp-class">{html.escape(label)}</td>{tds}'
                         f'{change(kind, last[-1], last[0], better) if len(last) == 2 else ""}</tr>')
     return (f'<h3 style="margin:0 0 8px;font-size:14px;font-weight:600;color:#1F3864;">{html.escape(title)}</h3>'
@@ -83,6 +91,8 @@ def overall(m, store):
     contact = {ym: 100 * 30 * calls_day[ym] / active[ym] if calls_day[ym] and active[ym] else None for ym in months}
     callers = {ym: info(ym, "callers") for ym in months}
     caller_rate = {ym: 100 * callers[ym] / active[ym] if callers[ym] and active[ym] else None for ym in months}
+    if caller_rate.get(current) is not None:
+        caller_rate[current] = NOT_FINISHED
     sections = [
         ("Service queue (High Pain + Low Pain)", queue_rows(m, "svc", months)),
         ("Wiom Net queue", queue_rows(m, "wn", [ym for ym in months])),
@@ -96,5 +106,6 @@ def overall(m, store):
     note = ('<p style="margin:-20px 0 28px;color:#666;font-size:11.5px">Monthly figures use complete days; the current '
             'month is month-to-date. Active R15 customers = devices whose plan ended at most 15 days before the month '
             'end (yesterday for the current month). Contact rate scales calls per day to a 30-day month so part months '
-            'compare fairly; unique callers are not scaled, so the current month reads low until it ends.</p>')
+            'compare fairly. Unique callers build up over the month, so their % of active customers and the change are '
+            'shown only once the month has ended.</p>')
     return table("All metrics — month on month (March to now)", months, current, sections) + note

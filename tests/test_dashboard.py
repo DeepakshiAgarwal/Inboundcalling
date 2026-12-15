@@ -137,7 +137,11 @@ class Tests(unittest.TestCase):
                     "AGENTS": 3, "AHT": 250.7, "REP": 2} for c, q, v in (("cy", "svc", 30), ("vertex", "svc", 10), ("stefto", "wn", 4))]
         csat = [{"D": "2026-11-24", "C": "cy", "QG": "svc", "POSITIVE": 8, "TOTAL": 10, "TRIGGERED": 12},
                 {"D": "2026-11-24", "C": "vertex", "QG": "svc", "POSITIVE": 0, "TOTAL": 0, "TRIGGERED": 9}]
-        data = centres.from_rows(facts, metrics, csat, p.facts_from)
+        cat = [{"D": "2026-11-24", "C": "cy", "QG": "svc", "CLS": "Refund", "POSITIVE": 18, "TOTAL": 24},
+               {"D": "2026-11-24", "C": "vertex", "QG": "svc", "CLS": "Refund", "POSITIVE": 1, "TOTAL": 3},
+               {"D": "2026-11-24", "C": "cy", "QG": "svc", "CLS": None, "POSITIVE": 5, "TOTAL": 5}]    # no disposition
+        data = centres.from_rows(facts, metrics, csat, p.facts_from, cat, p.roll_up)
+        self.assertEqual(data["cy"]["cat_csat"], {"2026-11-24": {"Refund": [18, 24]}})
         self.assertEqual(data["cy"]["svc"]["2026-11-24"]["csat"], 80.0)
         store = {**SNAP, "centres": data, "months": {**SNAP["months"], "2026-11": {**SNAP["months"]["2026-11"], "callers": 22000}}}
         self.assertEqual(centres.answered_share(store, "cy", "2026-11"), 75.0)
@@ -151,6 +155,9 @@ class Tests(unittest.TestCase):
             self.assertIn(f"<th>{label}</th>", nov)
         self.assertNotIn("Never reached an agent", nov)
         self.assertNotIn("Missed call %", nov)
+        self.assertIn('style="font-weight:700" title="24 ratings">75.0%', nov)                # CSAT on the category row
+        self.assertIn('style="color:#999" title="3 ratings">33.3%', nov)                      # few ratings: grey
+        self.assertEqual(nov.count(" ratings\""), 2)                                          # not on sub-categories
         self.assertIn("ENDSWITH(LOWER(TRIM(USER_ID)), '.stefto.in')", centres.centre_of("USER_ID"))   # aman.stefto.in
         self.assertIn("75.0%", nov)                                                           # CY share of answered
         trig = nov.split("CSAT trigger % (answered")[1].split("</tr>")[0]

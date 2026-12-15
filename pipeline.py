@@ -218,7 +218,8 @@ def refresh(store, now=None, full=False, query=None):
     old = (s.get("centres") or {}) if s.get("centres_version") == centres.VERSION else {}
     clo = first if full or not old else lo
     fresh = centres.from_rows(query(centres.sql_facts(me, clo, today)), query(centres.sql_metrics(me, clo, today)),
-                              query(centres.sql_csat(clo, today)), facts_from)
+                              query(centres.sql_csat(clo, today)), facts_from,
+                              query(centres.sql_cat_csat(me, clo, today)), roll_up)
     s["centres"] = centres.merge(old, fresh, lambda d: d < clo)
     s["centres_version"] = centres.VERSION
 

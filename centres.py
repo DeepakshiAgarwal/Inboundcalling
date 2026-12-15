@@ -10,8 +10,8 @@ import re
 import compare
 from logic import Model, class_sort_key, month_label
 
-VERSION = 5                     # 2: repeat callers counted across centres; 3: 7-day repeat rate; 4: CSAT trigger %
-                                # 5: IDs written with a dot instead of @ (aman.stefto.in)
+VERSION = 6                     # 2: repeat callers counted across centres; 3: 7-day repeat rate; 4: CSAT trigger %
+                                # 5: IDs written with a dot instead of @ (aman.stefto.in); 6: CSAT by category
 CENTRES = [("stefto", "Stefto"), ("vertex", "Vertex"), ("cy", "CY")]
 DOMAINS = {"cy": ("cyfuture.in", "cyfurure.in", "ctfuture.in"), "stefto": ("stefto.in", "stefto.com"),
            "vertex": ("vertex.in",)}
@@ -57,7 +57,7 @@ GROUP BY 1, 2, 3 /* centre metrics */"""
 def sql_csat(lo, hi, wn_hours=(9, 21)):
     """CSAT and survey triggers by the centre of the agent. Every FEEDBACKREPORT row is a call the agent sent to
     the CSAT survey (CSAT-Campaign), rated or not, so TRIGGERED = calls sent to the survey. Its CALL_ID is the
-    transfer leg's id, so it cannot be matched to the inbound call; triggers are counted per centre and day."""
+    survey leg's id, not the inbound call's (CRT_OBJECT_ID links the two, see sql_cat_csat)."""
     return f"""WITH f AS (
   SELECT DISTINCT CALL_ID, QUEUE_NAME, FEEDBACK_INPUT, AGENT_ID,
          COALESCE(TRY_TO_TIMESTAMP_NTZ(CALL_DATE_AND_TIME, 'MM/DD/YY HH12:MI AM'),
@@ -72,9 +72,22 @@ SELECT TO_VARCHAR(TS::DATE, 'YYYY-MM-DD') AS D, {centre_of('AGENT_ID')} AS C,
 FROM f WHERE TS::DATE >= DATE '{lo}' AND TS::DATE <= DATE '{hi}' GROUP BY 1, 2, 3 /* centre csat */"""
 
 
-def from_rows(facts, metrics, csat, facts_from):
+def sql_cat_csat(p, lo, hi):
+    """Ratings by the category of the call they belong to. CRT_OBJECT_ID ties a rating to its inbound call
+    (surveys before mid-March 2026 have none, so those ratings are left out)."""
+    return f"""WITH f AS (
+  SELECT DISTINCT CALL_ID, CRT_OBJECT_ID AS CRT, FEEDBACK_INPUT FROM PROD_DB.AMEYO_MAIL.FEEDBACKREPORT
+  WHERE CRT_OBJECT_ID IS NOT NULL AND FEEDBACK_INPUT IN ('1', '2', '3', '4', '5'))
+SELECT TO_VARCHAR(CALL_TIME::DATE, 'YYYY-MM-DD') AS D, {centre_of('USER_ID')} AS C, {p.Q} AS QG,
+       TRIM(DISPOSITION_CLASS) AS CLS, COUNT_IF(FEEDBACK_INPUT IN ('4', '5')) AS POSITIVE, COUNT(*) AS TOTAL
+FROM {p.TABLE} JOIN f ON f.CRT = CRT_OBJECT_ID
+WHERE {p.BOTH} AND {p.INBOUND} AND {p.span(lo, hi)} AND NULLIF(TRIM(USER_ID), '') IS NOT NULL
+GROUP BY 1, 2, 3, 4 /* centre category csat */"""
+
+
+def from_rows(facts, metrics, csat, facts_from, cat_csat=(), roll_up=lambda c: c):
     out = {}
-    blank = lambda c: out.setdefault(c, {"facts": {}, "svc": {}, "wn": {}})
+    blank = lambda c: out.setdefault(c, {"facts": {}, "svc": {}, "wn": {}, "cat_csat": {}})
     by_centre = {}
     for r in facts:
         by_centre.setdefault(r["C"], []).append(r)
@@ -100,6 +113,13 @@ def from_rows(facts, metrics, csat, facts_from):
             rec["csat"] = 100 * int(r["POSITIVE"]) / int(r["TOTAL"])
         if rec is not None and r.get("TRIGGERED") is not None:
             rec["trig"] = int(r["TRIGGERED"])
+    for r in cat_csat:                      # same category rules as facts_from
+        cls = roll_up(r["CLS"] or "")
+        if r["QG"] == "svc" and cls in ("", "Wiom Net"):
+            continue
+        n = blank(r["C"])["cat_csat"].setdefault(r["D"], {}).setdefault(cls or "Missed", [0, 0])
+        n[0] += int(r["POSITIVE"])
+        n[1] += int(r["TOTAL"])
     return out
 
 
@@ -108,7 +128,7 @@ def merge(old, fresh, keep):
     out = {}
     for c in set(old) | set(fresh):
         o, f = old.get(c, {}), fresh.get(c, {})
-        out[c] = {k: {d: v for d, v in o.get(k, {}).items() if keep(d)} | f.get(k, {}) for k in ("facts", "svc", "wn")}
+        out[c] = {k: {d: v for d, v in o.get(k, {}).items() if keep(d)} | f.get(k, {}) for k in ("facts", "svc", "wn", "cat_csat")}
     return out
 
 
@@ -199,8 +219,25 @@ def comparison_table(store, ym, total_m, models):
             f'<tbody>{"".join(body)}</tbody></table>')
 
 
+MIN_RATINGS = 20                # fewer ratings than this: the score is shown in grey
+
+
+def cat_score(store, centre, cls, days):
+    """(ratings 4-5, all ratings) of one centre and category over the days."""
+    by_day = ((store.get("centres") or {}).get(centre) or {}).get("cat_csat") or {}
+    got = [by_day.get(d, {}).get(cls, (0, 0)) for d in days]
+    return sum(g[0] for g in got), sum(g[1] for g in got)
+
+
+def csat_cell(pos, total):
+    if not total:
+        return '<td class="num">—</td>'
+    grey = ' style="color:#999"' if total < MIN_RATINGS else ' style="font-weight:700"'
+    return f'<td class="num"{grey} title="{total:,} rating{"s" if total != 1 else ""}">{100 * pos / total:.1f}%</td>'
+
+
 def category_table(store, ym, total_m, models):
-    """Average calls per day by category for each centre (answered calls, both queues)."""
+    """Average calls per day by category for each centre (answered calls, both queues); CSAT on category rows."""
     days = total_m.days_of(ym)
     if not days:
         return ""
@@ -211,15 +248,17 @@ def category_table(store, ym, total_m, models):
     keys = [k for k, n in tot.items() if n]
     classes = sorted({k[0] for k in keys}, key=class_sort_key)
     labels = [label for _, label in CENTRES]
-    heads = "".join(f"<th>{l}<br><small>calls / day</small></th><th>{l}<br><small>share</small></th>" for l in labels)
+    heads = "".join(f"<th>{l}<br><small>calls / day</small></th><th>{l}<br><small>share</small></th>"
+                    f"<th>{l}<br><small>CSAT</small></th>" for l in labels)
     body = []
     for cls in classes:
         codes = sorted((k for k in keys if k[0] == cls and k[1]), key=lambda k: -tot[k])
         for key in [(cls, "")] + codes:
             avgs = [cm.avg(key, days) for cm in models]
             whole = sum(avgs)
-            cells = "".join(f'<td class="num">{a:.1f}</td><td class="num">{(100 * a / whole if whole else 0):.0f}%</td>'
-                            for a in avgs)
+            csat = ['<td class="num"></td>' if key[1] else csat_cell(*cat_score(store, c, cls, days)) for c, _ in CENTRES]
+            cells = "".join(f'<td class="num">{a:.1f}</td><td class="num">{(100 * a / whole if whole else 0):.0f}%</td>{s}'
+                            for a, s in zip(avgs, csat))
             slug = re.sub(r"[^A-Za-z0-9]", "_", cls)
             if key[1]:
                 body.append(f'<tr class="row-code code-of-{slug}"><td class="disp disp-code">{html.escape(key[1])}</td>{cells}</tr>')
@@ -229,7 +268,9 @@ def category_table(store, ym, total_m, models):
             else:
                 body.append(f'<tr class="row-class"><td class="disp disp-class">{html.escape(cls)}</td>{cells}</tr>')
     return (f'<h3 style="margin:8px 0 8px;font-size:14px;font-weight:600;color:#1F3864;">Answered calls by category — '
-            f'{month_label(ym)}</h3><table class="dash"><thead><tr><th>Category</th>{heads}</tr></thead>'
+            f'{month_label(ym)}</h3><p style="color:#666;font-size:11.5px;margin:0 0 8px">CSAT = ratings 4–5 ÷ all ratings '
+            f'of the month for that category (category level only). Grey = fewer than {MIN_RATINGS} ratings; hover for the '
+            f'count.</p><table class="dash"><thead><tr><th>Category</th>{heads}</tr></thead>'
             f'<tbody>{"".join(body)}</tbody></table>')
 
 

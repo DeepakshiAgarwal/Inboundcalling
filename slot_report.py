@@ -46,6 +46,22 @@ SELECT {SLOT.format(col='TS')} AS H, {centres.centre_of('AGENT_ID')} AS C,
 FROM f WHERE TS::DATE = DATE '{day}' GROUP BY 1, 2 /* slot report csat */"""
 
 
+def sql_loaded(day):
+    return f"""SELECT TO_VARCHAR(MAX(CALL_TIME), 'YYYY-MM-DD HH24:MI') AS T
+FROM {p.TABLE} WHERE {p.span(day, day)} /* slot report freshness */"""
+
+
+def freshness(loaded, last_slot):
+    """(last slot that has data, note). Metabase runs behind Ameyo, so the newest slot can be part-filled."""
+    if not loaded:
+        return 0, ""
+    t = dt.datetime.strptime(loaded, "%Y-%m-%d %H:%M")
+    note = f"Calls loaded till {t:%I:%M %p}"
+    if t.hour < last_slot or (t.hour == last_slot and t.minute < 55):
+        note += f". Slot {t.hour} is part-filled"
+    return min(last_slot, t.hour), note
+
+
 def collect(calls, csat):
     """{(slot, centre): {...}} plus overall per slot."""
     cell = {}
@@ -72,7 +88,7 @@ def table(header, rows, widths):
     return "\n".join([fmt(header), line] + [fmt(r) for r in rows[:-1]] + [line, fmt(rows[-1])])
 
 
-def build_message(day, cell, last_slot):
+def build_message(day, cell, last_slot, note=""):
     slots = [h for h in SLOTS if h <= last_slot]
     keys = {c for _, c in cell}
     if not slots or not any((h, c) in cell for h in slots for c in keys):
@@ -109,6 +125,7 @@ def build_message(day, cell, last_slot):
     date_txt = dt.date.fromisoformat(day).strftime("%d %b %Y")
     upto = f"slots 8-{slots[-1]}" if len(slots) > 1 else "slot 8"
     text = f"*Hourly slot report: {date_txt}* ({upto})\n"
+    text += f"_{note}_\n" if note else ""
     text += "\n".join(f"*{title}*\n```{body}```" for title, body in blocks)
     return text
 
@@ -130,8 +147,13 @@ def main(argv):
         day, last_slot = now.date().isoformat(), min(now.hour - 1, 21)   # last complete hour
     if last_slot < 8:
         raise SystemExit("Before 09:00 IST: no complete slot yet; nothing posted")
+    rows, note = metabase.query(sql_loaded(day)), ""
+    if not args:
+        last_slot, note = freshness(rows[0]["T"] if rows else None, last_slot)
+        if last_slot < 8:
+            raise SystemExit(f"No calls loaded for {day} yet; nothing posted")
     cell = collect(metabase.query(sql_calls(day)), metabase.query(sql_csat(day)))
-    text = build_message(day, cell, last_slot)
+    text = build_message(day, cell, last_slot, note)
     url = os.environ.get("SLACK_SLOT_WEBHOOK_URL", "").strip()
     if dry or not url:
         print(text if dry else "SLACK_SLOT_WEBHOOK_URL not set; nothing posted")

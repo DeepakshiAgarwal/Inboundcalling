@@ -191,7 +191,7 @@ class Tests(unittest.TestCase):
         self.assertIn('avgcol">15<br><small>30.0%</small>', eight)                # 15 of 50 calls a day
         self.assertIn('<td class="num">7</td>', eight)                            # today: calls only
         self.assertIn("50<br><small>100.0%</small>", total)
-        self.assertIn("<b style="color:#D81B60">35</b><br><small>70.0%</small>", row("tab-2026-11", "6 PM – 7 PM"))
+        self.assertIn(hourly.TOP + "35</b><br><small>70.0%</small>", row("tab-2026-11", "6 PM – 7 PM"))
         eight = row("tab-cw-2026-11", "8 AM – 9 AM")                              # Stefto 0, Vertex none, CY 10 of 15
         self.assertIn('<td class="num">0</td><td class="num">0.0%</td><td class="num">—</td><td class="num">—</td>'
                       '<td class="num"><b style="color:#D81B60">10</b></td><td class="num"><b style="color:#D81B60">66.7%</b></td>', eight)

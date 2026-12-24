@@ -10,8 +10,9 @@ import re
 import compare
 from logic import Model, class_sort_key, month_label
 
-VERSION = 6                     # 2: repeat callers counted across centres; 3: 7-day repeat rate; 4: CSAT trigger %
+VERSION = 7                     # 2: repeat callers counted across centres; 3: 7-day repeat rate; 4: CSAT trigger %
                                 # 5: IDs written with a dot instead of @ (aman.stefto.in); 6: CSAT by category
+                                # 7: calls the agent ended (customer hang-ups removed), for the second trigger %
 CENTRES = [("stefto", "Stefto"), ("vertex", "Vertex"), ("cy", "CY")]
 DOMAINS = {"cy": ("cyfuture.in", "cyfurure.in", "ctfuture.in"), "stefto": ("stefto.in", "stefto.com"),
            "vertex": ("vertex.in",)}
@@ -38,7 +39,9 @@ GROUP BY 1, 2, 3, 4, 5 /* centre facts */"""
 def sql_metrics(p, lo, hi):
     """Repeat = the call was not the customer's first call that day in that queue, whichever centre took the
     earlier one; summed over centres and unanswered calls this gives the overall repeat count.
-    Repeat (7 days) = the same number called that queue in the 7 days before, at any centre."""
+    Repeat (7 days) = the same number called that queue in the 7 days before, at any centre.
+    Agent ended = answered calls the customer did not hang up (the agent ended or transferred them, or the line
+    dropped): only these can reach the CSAT survey, which starts when the agent hands the call over to it."""
     return f"""WITH c AS (
   SELECT *, ROW_NUMBER() OVER (PARTITION BY CALL_TIME::DATE, {p.Q}, PHONE ORDER BY CALL_TIME) AS NTH,
          LAG(CALL_TIME) OVER (PARTITION BY {p.Q}, PHONE ORDER BY CALL_TIME) AS PREV
@@ -49,7 +52,8 @@ SELECT TO_VARCHAR(CALL_TIME::DATE, 'YYYY-MM-DD') AS D, {centre_of('USER_ID')} AS
        COUNT_IF(DISPOSITION_CODE = 'user.transferred.to.aq') AS TRANSFERRED,
        COUNT_IF(QUEUE_NAME = 'low_pain_queue') AS LOW, COUNT(DISTINCT USER_ID) AS AGENTS,
        AVG(IFF({p.TALK} > 0, {p.HANDLE}, NULL)) AS AHT, COUNT_IF(NTH > 1) AS REP,
-       COUNT_IF(PREV >= DATEADD(day, -7, CALL_TIME)) AS REP7
+       COUNT_IF(PREV >= DATEADD(day, -7, CALL_TIME)) AS REP7,
+       COUNT_IF(COALESCE(HANGUP_DETAILS, '') <> 'CUSTOMER_HANGUP_PHONE') AS AGENT_END
 FROM c WHERE {p.span(lo, hi)} AND {p.WN_OPEN} AND NULLIF(TRIM(USER_ID), '') IS NOT NULL
 GROUP BY 1, 2, 3 /* centre metrics */"""
 
@@ -99,7 +103,8 @@ def from_rows(facts, metrics, csat, facts_from, cat_csat=(), roll_up=lambda c: c
             "vol": vol, "missed": int(r["MISSED"] or 0), "transferred": int(r["TRANSFERRED"] or 0),
             "low": int(r["LOW"] or 0), "agents": int(r["AGENTS"] or 0), "aht": float(r["AHT"] or 0),
             "repeat": int(r["REP"] or 0), "repeat_den": vol, "csat": None,
-            **({"repeat7": int(r["REP7"])} if r.get("REP7") is not None else {})}
+            **({"repeat7": int(r["REP7"])} if r.get("REP7") is not None else {}),
+            **({"agent_end": int(r["AGENT_END"])} if r.get("AGENT_END") is not None else {})}
     # survey triggers: a day the survey file has rows for gives 0 to centres with none that day
     surveyed = {(r["QG"], r["D"]) for r in csat if r.get("TRIGGERED") is not None}
     for c in out.values():
@@ -154,16 +159,19 @@ ROWS = [  # label, metric, kind, better ("up"/"down"/None)
     ("AHT", "aht", "aht", "down"), ("Agents logged / day", "agents", "n", None),
     ("Calls per agent / day", "per_agent", "1dp", None), ("Transferred to AQ %", "transferred", "%", "down"),
     ("CSAT %", "csat", "%", "up"), ("CSAT trigger % (answered calls sent to the survey)", "trig", "%", "up"),
+    ("CSAT trigger % of calls the agent ended (customer hang-ups removed)", "trig_ae", "%", "up"),
     ("Repeat caller %", "repeat", "%", "down"), ("Low pain %", "low", "%", None)]
 
 
-def trig_all(store, queue, days):
-    """CSAT trigger % over every answered call (all centres, incl. agents with no known centre)."""
+def trig_all(store, queue, days, name="trig"):
+    """CSAT trigger % over every answered call (all centres, incl. agents with no known centre);
+    name "trig_ae": over the answered calls the agent ended instead."""
     every = (store.get("centres") or {}).values()
     recs = [(c.get(queue) or {}).get(d) or {} for c in every for d in days]
-    recs = [r for r in recs if "trig" in r]
-    vol = sum(r.get("vol") or 0 for r in recs)
-    return 100 * sum(r["trig"] for r in recs) / vol if vol else None
+    den = "vol" if name == "trig" else "agent_end"
+    recs = [r for r in recs if "trig" in r and den in r]
+    total = sum(r[den] or 0 for r in recs)
+    return 100 * sum(r["trig"] for r in recs) / total if total else None
 
 
 def months_with_calls(store):
@@ -204,7 +212,8 @@ def comparison_table(store, ym, total_m, models):
             if queue == "wn" and name == "low":
                 continue
             vals = [value(cm, queue, name, ym) if cm.month_metric(queue, "vol", ym) else None for cm in models]
-            total = (trig_all(store, queue, total_m.days_of(ym)) if name == "trig" else value(total_m, queue, name, ym))
+            total = (trig_all(store, queue, total_m.days_of(ym), name) if name in ("trig", "trig_ae")
+                     else value(total_m, queue, name, ym))
             rows.append((label, kind, better, vals, total))
         for label, kind, better, vals, total in rows:
             best, worst = mark(vals, better)
@@ -288,7 +297,9 @@ def panels(store, hourly_table=lambda store, ym, days: ""):
                 f'{days} complete day{"s" if days != 1 else ""}. Each call counts for the centre of the agent who took it; '
                 'green = best of the three centres, red = worst. Calls that never reached an agent have no centre, so '
                 'they are counted only in the last column. CSAT trigger % = answered calls the agent sent to the CSAT '
-                'survey (rated or not) ÷ answered calls; in the last column it covers answered calls only.</p>')
+                'survey (rated or not) ÷ answered calls; in the last column it covers answered calls only. The second '
+                'trigger % divides by the answered calls the agent ended instead, leaving out calls the customer hung '
+                'up: the survey starts only when the agent hands the call over to it.</p>')
         body = (comparison_table(store, ym, total_m, models)
                 + hourly_table(store, ym, total_m.days_of(ym)) + category_table(store, ym, total_m, models)
                 if days else '<p style="color:#888;padding:24px 0">No complete day yet this month.</p>')

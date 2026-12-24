@@ -135,7 +135,8 @@ class Tests(unittest.TestCase):
                  {"D": "2026-11-24", "C": "vertex", "QG": "svc", "CLS": "Refund", "CODE": "Service Issue", "N": 10},
                  {"D": "2026-11-24", "C": "stefto", "QG": "wn", "CLS": "Wiom Net", "CODE": "OTP not received", "N": 4}]
         metrics = [{"D": "2026-11-24", "C": c, "QG": q, "VOL": v, "MISSED": 0, "TRANSFERRED": 1, "LOW": v // 2,
-                    "AGENTS": 3, "AHT": 250.7, "REP": 2} for c, q, v in (("cy", "svc", 30), ("vertex", "svc", 10), ("stefto", "wn", 4))]
+                    "AGENTS": 3, "AHT": 250.7, "REP": 2, "AGENT_END": e}
+                   for c, q, v, e in (("cy", "svc", 30, 15), ("vertex", "svc", 10, 10), ("stefto", "wn", 4, 2))]
         csat = [{"D": "2026-11-24", "C": "cy", "QG": "svc", "POSITIVE": 8, "TOTAL": 10, "TRIGGERED": 12},
                 {"D": "2026-11-24", "C": "vertex", "QG": "svc", "POSITIVE": 0, "TOTAL": 0, "TRIGGERED": 9}]
         cat = [{"D": "2026-11-24", "C": "cy", "QG": "svc", "CLS": "Refund", "POSITIVE": 18, "TOTAL": 24},
@@ -166,6 +167,11 @@ class Tests(unittest.TestCase):
         self.assertIn("90.0%", trig)                                                          # Vertex 9 of 10
         self.assertIn("52.5%", trig)                                                          # all answered: 21 of 40
         self.assertIn("AS TRIGGERED", centres.sql_csat("2026-11-01", "2026-11-02"))
+        ae = nov.split("CSAT trigger % of calls the agent ended")[1].split("</tr>")[0]
+        self.assertIn("80.0%", ae)                                                            # CY 12 of 15
+        self.assertIn("90.0%", ae)                                                            # Vertex 9 of 10
+        self.assertIn("84.0%", ae)                                                            # all: 21 of 25
+        self.assertIn("AS AGENT_END", centres.sql_metrics(p, "2026-11-01", "2026-11-02"))
         self.assertNotIn("trig", data["stefto"]["wn"]["2026-11-24"])                           # no survey rows that day
         self.assertIn("All metrics — month on month (March to now)", page)
         rate = page.split('disp-class">Unique callers % of active customers</td>')[1].split("</tr>")[0]

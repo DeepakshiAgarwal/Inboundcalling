@@ -10,6 +10,7 @@ The "store" is a plain dict (data/snapshot.json, data/store.json):
   wn_mw        {date: {hour: agents}}              distinct Wiom Net agents per hour
   isd          {date: {hour: {csp: [[name, n] x5], isp: [[name, n] x3]}}}
   svc / wn     {date: {vol, missed, transferred, repeat, repeat_den, low, aht, agents, csat}}
+               centre records also: trig (sent to the CSAT survey), agent_end (answered, not hung up by the customer)
   plans        [{date, plans_sold, wiom_net_calls}]
   months       {ym: {paying, active, csat_svc, csat_wn}}
   base         averages of the month before the first full month (no daily data for it)
@@ -170,12 +171,12 @@ class Model:
             return vol / len(recs)
         if name in ("missed", "transferred"):                # volume-weighted
             return 100 * sum(get(name)) / vol if vol else 0.0
-        if name in ("repeat7", "trig"):                      # volume-weighted, days that have it
-            have = [r for r in recs if name in r]
-            den = sum(r.get("repeat_den") or 0 for r in have)
-            if name == "trig":
-                den = sum(r.get("vol") or 0 for r in have)
-            return 100 * sum(r[name] for r in have) / den if den else None
+        if name in ("repeat7", "trig", "trig_ae"):           # volume-weighted, days that have it
+            key, den_key = {"repeat7": ("repeat7", "repeat_den"), "trig": ("trig", "vol"),
+                            "trig_ae": ("trig", "agent_end")}[name]
+            have = [r for r in recs if key in r and den_key in r]
+            den = sum(r.get(den_key) or 0 for r in have)
+            return 100 * sum(r[key] for r in have) / den if den else None
         if name == "repeat":                                  # volume-weighted
             den = sum(get("repeat_den"))
             return 100 * sum(get("repeat")) / den if den else None
